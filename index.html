@@ -748,7 +748,12 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
           <label class="block text-sm font-bold text-slate-700 uppercase tracking-wider mb-1.5" x-text="language === 'en' ? 'User / Staff *' : 'Usuario / Personal *'"></label>
           <select x-model="selectedUserKey" required class="w-full text-base font-semibold px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-brand-600 bg-slate-50 text-slate-800">
             <option value="" disabled selected x-text="language === 'en' ? 'Select your name...' : 'Selecciona tu nombre...'"></option>
-            <option value="superadmin" x-text="language === 'en' ? 'General Administrator' : 'Administrador general'"></option>
+            <option value="superadmin" x-text="language === 'en' ? 'General Administrator (main account)' : 'Administrador general (cuenta principal)'"></option>
+            <optgroup :label="language === 'en' ? 'General Administrators' : 'Administradores generales'">
+              <template x-for="user in usersList.filter(u => u.role === 'superadmin')" :key="user.id">
+                <option :value="user.id" x-text="user.name"></option>
+              </template>
+            </optgroup>
             <optgroup :label="language === 'en' ? 'Laboratory Technicians' : 'Laboratoristas'">
               <template x-for="user in usersList.filter(u => u.role === 'admin')" :key="user.id">
                 <option :value="user.id" x-text="user.name"></option>
@@ -2782,16 +2787,22 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
             <div x-show="profileTab === 'usuarios' && (['admin', 'superadmin', 'labtech', 'laboratorista'].includes(currentUser.role))" class="space-y-6">
 
               <div class="border border-slate-200 rounded-xl p-4 space-y-3">
-                <h3 class="text-base font-black uppercase tracking-wider text-brand-700">Nuevo profesor</h3>
+                <h3 class="text-base font-black uppercase tracking-wider text-brand-700" x-text="language === 'en' ? 'Create user' : 'Crear usuario'"></h3>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input type="text" x-model="newTeacher.name" placeholder="Nombre completo *" class="text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
-                  <select x-model="newTeacher.title" class="text-base font-semibold px-3 py-2 border border-slate-300 rounded-lg bg-white"><option>Profesora</option><option>Profesor</option></select>
-                  <input type="email" x-model="newTeacher.email" placeholder="Correo (opcional)" class="text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
-                  <input type="text" x-model="newTeacher.pass" placeholder="Contraseña temporal * (mín. 6)" class="text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                  <input type="text" x-model="newTeacher.name" :placeholder="language === 'en' ? 'Full name *' : 'Nombre completo *'" class="text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                  <select x-model="newTeacher.role" class="text-base font-semibold px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                    <option value="student" x-text="language === 'en' ? 'Student' : 'Alumno'"></option>
+                    <option value="teacher" x-text="language === 'en' ? 'Teacher' : 'Profesor'"></option>
+                    <option value="admin" x-text="language === 'en' ? 'Laboratory technician' : 'Laboratorista'"></option>
+                    <option value="superadmin" x-text="language === 'en' ? 'General administrator' : 'Administrador general'"></option>
+                  </select>
+                  <input type="email" x-model="newTeacher.email" :required="newTeacher.role === 'student'" :placeholder="language === 'en' ? (newTeacher.role === 'student' ? 'Institutional email *' : 'Email (optional)') : (newTeacher.role === 'student' ? 'Correo institucional *' : 'Correo (opcional)')" class="text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                  <input x-show="newTeacher.role !== 'student'" type="password" x-model="newTeacher.pass" :placeholder="language === 'en' ? 'Temporary password * (min. 6)' : 'Contraseña temporal * (mín. 6)'" autocomplete="new-password" class="text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
                 </div>
-                <button @click="addTeacher()" class="px-5 py-2 text-base font-black text-white bg-brand-600 hover:bg-brand-700 rounded-lg">Registrar profesor</button>
+                <p class="text-xs text-slate-500" x-show="newTeacher.role === 'student'" x-text="language === 'en' ? 'Students use the institutional email and the existing shared student access password.' : 'Los alumnos ingresan con su correo institucional y la contraseña general de alumnos existente.'"></p>
+                <button @click="addTeacher()" class="px-5 py-2 text-base font-black text-white bg-brand-600 hover:bg-brand-700 rounded-lg" x-text="language === 'en' ? 'Create user' : 'Crear usuario'"></button>
                 <div x-show="extraUsers.length" class="pt-2 border-t border-slate-100 space-y-1">
-                  <p class="text-sm font-bold text-slate-600">Profesores agregados desde aquí:</p>
+                  <p class="text-sm font-bold text-slate-600" x-text="language === 'en' ? 'Users created here:' : 'Usuarios creados desde aquí:'"></p>
                   <template x-for="u in extraUsers" :key="u.id">
                     <div class="flex items-center justify-between gap-2 text-base bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
                       <span><b x-text="u.name"></b> <span class="text-slate-500" x-text="'· ' + u.title + (u.email ? ' · ' + u.email : '')"></span></span>
@@ -3596,7 +3607,7 @@ function appData() {
         stNew: { name: '', email: '' },
         stImport: '',
         stSearch: '',
-        newTeacher: { name: '', title: 'Profesora', email: '', pass: '' },
+        newTeacher: { name: '', title: 'Profesor', role: 'teacher', email: '', pass: '' },
         labEmails: localStorage.getItem('lancaster_lab_emails') || LAB_EMAILS_DEFAULT,
         audioCtx: null,
         practiceAlarmTimer: null,
@@ -3610,15 +3621,19 @@ function appData() {
         scheduleDraft: {},
         pw: { current: '', next: '', confirm: '' },
 
-        // Nueva nube JSONBin. La Access Key queda integrada en este archivo HTML.
-        // Sustituye el texto PEGAR_ACCESS_KEY_AQUI por la clave real creada en JSONBin.
-        // Usa una Access Key limitada; nunca coloques aquí la Master Key.
+        // Configuración de JSONBin. Se conserva el Bin ID actual y el endpoint v3.
+        // Sustituye PEGAR_ACCESS_KEY_AQUI por una Access Key limitada de JSONBin.
+        // Permisos necesarios: lectura y actualización del Bin. Nunca uses la Master Key.
         binId: '6af4a14aac6210605a803608',
-        accessKey: '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS',
+        accessKey: '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS,
         getAccessKey() {
           const key = String(this.accessKey || '').trim();
-          if (!key || key === 'PEGAR_ACCESS_KEY_AQUI') {
-            throw new Error('Falta pegar la X-Access-Key de JSONBin en la configuración del archivo HTML.');
+          if (!key || key === '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS') {
+            throw new Error('Falta configurar la X-Access-Key de JSONBin en este archivo HTML.');
+          }
+          // Evita enviar por error un hash bcrypt de contraseña como si fuera una API Key.
+          if (/^\$2[aby]\$\d{2}\$/.test(key)) {
+            throw new Error('La configuración contiene un hash de contraseña, no una X-Access-Key válida de JSONBin.');
           }
           return key;
         },
@@ -4761,7 +4776,7 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
           this.students = Array.isArray(rec.students) ? rec.students : [];
           this.extraUsers = Array.isArray(rec.extraUsers) ? rec.extraUsers : [];
           const inactive = new Set((rec.inactiveUsers || this.inactiveUsers || []).map(u => u.id));
-          this.usersList = [...this.usersList.filter(u => !u.extra && !inactive.has(u.id)), ...this.extraUsers.filter(u => !inactive.has(u.id)).map(u => ({ ...u, role: 'teacher', pass: '', extra: true }))];
+          this.usersList = [...this.usersList.filter(u => !u.extra && !inactive.has(u.id)), ...this.extraUsers.filter(u => !inactive.has(u.id)).map(u => ({ ...u, role: ['teacher', 'admin', 'superadmin'].includes(u.role) ? u.role : 'teacher', pass: '', extra: true }))];
         },
 
         async loadRoster() {
@@ -4845,40 +4860,51 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
 
         async addTeacher() {
           await this.fetchFromCloud(true);
-          const t = this.newTeacher, name = t.name.trim(), email = t.email.trim().toLowerCase();
-          if (!name) { Swal.fire('Falta el nombre', 'Escribe el nombre completo del profesor.', 'warning'); return; }
-          if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { Swal.fire('Correo no válido', 'Revisa el correo del profesor.', 'warning'); return; }
-          if (t.pass.length < 6) { Swal.fire('Contraseña muy corta', 'La contraseña temporal debe tener al menos 6 caracteres.', 'warning'); return; }
-          if (this.usersList.some(u => this.norm(u.name) === this.norm(name))) { Swal.fire('Ya existe', 'Ya hay un usuario con ese nombre.', 'info'); return; }
-          let id = this.norm(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'profe', k = 2; const base = id;
-          while (this.usersList.some(u => u.id === id)) id = base + '-' + (k++);
-          const teacherRecord = { id, name, title: t.title, role: 'teacher', email };
-          this.extraUsers = [...this.extraUsers, teacherRecord];
-          this.profiles = { ...this.profiles, [id]: { ...(this.profiles[id] || {}), pwHash: await this.hashPass(t.pass), mustChange: true } };
-          this.applyRoster({ students: this.students, extraUsers: this.extraUsers });
-          const saved = await this.saveToCloud();
-          if (!saved) {
-            this.extraUsers = this.extraUsers.filter(x => x.id !== id);
-            const restoredProfiles = { ...this.profiles }; delete restoredProfiles[id]; this.profiles = restoredProfiles;
-            this.applyRoster({ students: this.students, extraUsers: this.extraUsers });
+          const t = this.newTeacher, name = String(t.name || '').trim(), email = String(t.email || '').trim().toLowerCase();
+          const role = ['student', 'teacher', 'admin', 'superadmin'].includes(t.role) ? t.role : 'teacher';
+          if (!name) { Swal.fire(this.language === 'en' ? 'Name required' : 'Falta el nombre', this.language === 'en' ? 'Enter the full name.' : 'Escribe el nombre completo.', 'warning'); return; }
+          if (role === 'student') {
+            if (!this.isInstEmail(email)) { Swal.fire(this.language === 'en' ? 'Invalid email' : 'Correo no válido', this.language === 'en' ? 'Use an institutional email address.' : 'Debe ser un correo institucional válido.', 'warning'); return; }
+            if (this.students.some(x => String(x.email || '').toLowerCase() === email)) { Swal.fire(this.language === 'en' ? 'Already registered' : 'Ya está registrado', this.language === 'en' ? 'That email is already on the student list.' : 'Ese correo ya existe en la lista de alumnos.', 'info'); return; }
+            this.stNew = { name, email };
+            await this.addStudent();
+            if (!this.students.some(x => String(x.email || '').toLowerCase() === email)) return;
+            this.newTeacher = { name: '', title: 'Profesor', role: 'teacher', email: '', pass: '' };
             return;
           }
-          // Confirmar lectura posterior: un HTTP 2xx por sí solo no garantiza que el
-          // usuario siga en el documento remoto tras otras escrituras concurrentes.
+          if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { Swal.fire(this.language === 'en' ? 'Invalid email' : 'Correo no válido', this.language === 'en' ? 'Check the email address.' : 'Revisa el correo.', 'warning'); return; }
+          if (String(t.pass || '').length < 6) { Swal.fire(this.language === 'en' ? 'Password too short' : 'Contraseña muy corta', this.language === 'en' ? 'The temporary password must contain at least 6 characters.' : 'La contraseña temporal debe tener al menos 6 caracteres.', 'warning'); return; }
+          if (this.usersList.some(u => this.norm(u.name) === this.norm(name))) { Swal.fire(this.language === 'en' ? 'Already exists' : 'Ya existe', this.language === 'en' ? 'A user with that name already exists.' : 'Ya hay un usuario con ese nombre.', 'info'); return; }
+          if (email && this.usersList.some(u => String(u.email || '').toLowerCase() === email)) { Swal.fire(this.language === 'en' ? 'Email already exists' : 'Correo duplicado', this.language === 'en' ? 'That email is already assigned to a user.' : 'Ese correo ya está asignado a otro usuario.', 'info'); return; }
+          let id = this.norm(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'usuario', k = 2; const base = id;
+          while (this.usersList.some(u => u.id === id)) id = base + '-' + (k++);
+          const roleTitle = role === 'admin' ? 'Laboratorista' : role === 'superadmin' ? 'Administrador general' : 'Profesor';
+          const userRecord = { id, name, title: roleTitle, role, email };
+          const previousUsers = this.extraUsers, previousProfiles = this.profiles;
+          this.extraUsers = [...this.extraUsers, userRecord];
+          this.profiles = { ...this.profiles, [id]: { ...(this.profiles[id] || {}), pwHash: await this.hashPass(t.pass), mustChange: true } };
+          this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
+          const saved = await this.saveToCloud();
+          if (!saved) {
+            this.extraUsers = previousUsers; this.profiles = previousProfiles;
+            this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
+            return;
+          }
           try {
             const check = await fetch(`https://api.jsonbin.io/v3/b/${this.binId}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
             if (!check.ok) throw new Error('No se pudo verificar el registro (' + check.status + ')');
             const remote = (await check.json()).record || {};
-            const remoteTeacher = Array.isArray(remote.extraUsers) && remote.extraUsers.some(x => x.id === id && x.email === email && x.name === name);
+            const remoteUser = Array.isArray(remote.extraUsers) && remote.extraUsers.some(x => x.id === id && x.email === email && x.name === name && x.role === role);
             const remoteProfile = remote.profiles && remote.profiles[id] && remote.profiles[id].pwHash;
-            if (!remoteTeacher || !remoteProfile) throw new Error('El profesor no aparece completo en el registro remoto.');
+            if (!remoteUser || !remoteProfile) throw new Error('El usuario no aparece completo en el registro remoto.');
           } catch (verifyError) {
-            console.error('Verificación de alta de profesor:', verifyError);
-            await Swal.fire({ icon: 'error', title: 'No se pudo confirmar el registro', text: 'El guardado no quedó verificado en la nube. No cierres esta página ni vuelvas a registrar al profesor todavía; revisaremos la sincronización.' });
+            console.error('Verificación de alta de usuario:', verifyError);
+            await Swal.fire({ icon: 'error', title: this.language === 'en' ? 'Registration not verified' : 'No se pudo confirmar el registro', text: this.language === 'en' ? 'The cloud did not confirm the complete user record. Do not register the user again yet.' : 'El guardado no quedó verificado en la nube. No vuelvas a registrar a esta persona todavía; revisaremos la sincronización.' });
             return;
           }
-          this.newTeacher = { name: '', title: 'Profesora', email: '', pass: '' };
-          Swal.fire({ icon: 'success', title: 'Profesor registrado y verificado', html: 'El registro de <b>' + this.esc(name) + '</b> fue confirmado en la nube. Ya puede elegir su nombre para iniciar sesión.' });
+          this.newTeacher = { name: '', title: 'Profesor', role: 'teacher', email: '', pass: '' };
+          const roleLabel = role === 'admin' ? (this.language === 'en' ? 'Laboratory technician' : 'Laboratorista') : role === 'superadmin' ? (this.language === 'en' ? 'General administrator' : 'Administrador general') : (this.language === 'en' ? 'Teacher' : 'Profesor');
+          Swal.fire({ icon: 'success', title: this.language === 'en' ? 'User registered and verified' : 'Usuario registrado y verificado', html: (this.language === 'en' ? 'The ' : 'El usuario ') + '<b>' + this.esc(name) + '</b> (' + roleLabel + ') ' + (this.language === 'en' ? 'was confirmed in the cloud.' : 'fue confirmado en la nube.') });
         },
 
         async removeTeacher(u) {
