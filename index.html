@@ -3621,19 +3621,15 @@ function appData() {
         scheduleDraft: {},
         pw: { current: '', next: '', confirm: '' },
 
-        // Configuración de JSONBin. Se conserva el Bin ID actual y el endpoint v3.
-        // Sustituye PEGAR_ACCESS_KEY_AQUI por una Access Key limitada de JSONBin.
-        // Permisos necesarios: lectura y actualización del Bin. Nunca uses la Master Key.
+        // Nueva nube JSONBin. La Access Key queda integrada en este archivo HTML.
+        // Sustituye el texto PEGAR_ACCESS_KEY_AQUI por la clave real creada en JSONBin.
+        // Usa una Access Key limitada; nunca coloques aquí la Master Key.
         binId: '6af4a14aac6210605a803608',
-        accessKey: '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS,
+        accessKey: '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS',
         getAccessKey() {
           const key = String(this.accessKey || '').trim();
-          if (!key || key === '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS') {
-            throw new Error('Falta configurar la X-Access-Key de JSONBin en este archivo HTML.');
-          }
-          // Evita enviar por error un hash bcrypt de contraseña como si fuera una API Key.
-          if (/^\$2[aby]\$\d{2}\$/.test(key)) {
-            throw new Error('La configuración contiene un hash de contraseña, no una X-Access-Key válida de JSONBin.');
+          if (!key || key === 'PEGAR_ACCESS_KEY_AQUI') {
+            throw new Error('Falta pegar la X-Access-Key de JSONBin en la configuración del archivo HTML.');
           }
           return key;
         },
