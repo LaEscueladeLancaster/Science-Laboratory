@@ -3621,18 +3621,15 @@ function appData() {
         scheduleDraft: {},
         pw: { current: '', next: '', confirm: '' },
 
-        // Configuración JSONBin: conservar el Bin existente y usar una Access Key limitada.
-        // Pega localmente el valor ORIGINAL de accessKey obtenido al crear la clave.
-        // No uses el Access Key ID, el hash bcrypt ni la Master Key.
+       // Nueva nube JSONBin. La Access Key queda integrada en este archivo HTML.
+        // Sustituye el texto PEGAR_ACCESS_KEY_AQUI por la clave real creada en JSONBin.
+        // Usa una Access Key limitada; nunca coloques aquí la Master Key.
         binId: '6af4a14aac6210605a803608',
-        accessKey: '6b0d9fb29ae09061bb8c3558',
+        accessKey: '$2a$10$VLx8j.j5AGq8QYPtg9CE3OnHuLuTloXZpfFg4XyryjKmIwuv5v3TS',
         getAccessKey() {
           const key = String(this.accessKey || '').trim();
           if (!key || key === 'PEGAR_ACCESS_KEY_AQUI') {
-            throw new Error('Falta configurar la Access Key original de JSONBin.');
-          }
-          if (/^\$2[aby]\$\d{2}\$/.test(key)) {
-            throw new Error('La configuración contiene un hash bcrypt, no la Access Key original de JSONBin.');
+            throw new Error('Falta pegar la X-Access-Key de JSONBin en la configuración del archivo HTML.');
           }
           return key;
         },
