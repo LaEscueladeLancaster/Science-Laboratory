@@ -3505,6 +3505,7 @@ function appData() {
         },
         // CATÁLOGO DE USUARIOS Y CONTRASEÑAS
         usersList: [
+          { id: 'direccion', name: 'Dirección', title: 'Dirección', role: 'admin', passHash: 'a1cf03e077250ccd602c431d6a476ea037716bfa9c7f50ebb421b141ac6cf64b' },
           { id: 'lourdes', name: 'Lourdes Delgado', title: 'Laboratorista', role: 'admin', pass: 'lourdes2026' },
           { id: 'mafer', name: 'Mafer Reyes', title: 'Laboratorista', role: 'admin', pass: 'mafer2026' },
           { id: 'roxana', name: 'Roxana Hernández', title: 'Profesora', role: 'teacher', pass: 'roxana2026' },
@@ -4264,6 +4265,7 @@ function appData() {
         async checkPass(user, input) {
           const pr = this.profiles[user.id];
           if (pr && pr.pwHash) return pr.pwHash === await this.hashPass(input);
+          if (user.passHash) return user.passHash === await this.hashPass(input);
           return user.pass === input;
         },
 
