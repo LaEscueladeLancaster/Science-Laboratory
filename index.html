@@ -3773,7 +3773,23 @@ function appData() {
                 if (!n) { Swal.fire('Primer ingreso', 'Tu correo aún no está registrado. Escribe tu nombre completo para registrarte.', 'info'); return; }
                 st = { email, name: n, createdAt: Date.now() };
                 this.students = [...this.students, st];
-                await this.saveToCloud();
+                const studentSaved = await this.saveToCloud();
+                if (!studentSaved) {
+                  this.students = this.students.filter(x => x.email !== email);
+                  Swal.fire({ icon: 'error', title: 'No se pudo registrar', text: 'No se confirmó el guardado del alumno en la nube. Intenta de nuevo más tarde.' });
+                  return;
+                }
+                try {
+                  const verify = await fetch(`https://api.jsonbin.io/v3/b/${this.binId}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+                  if (!verify.ok) throw new Error('HTTP ' + verify.status);
+                  const remote = (await verify.json()).record || {};
+                  if (!Array.isArray(remote.students) || !remote.students.some(x => x.email === email && x.name === n)) throw new Error('El alumno no aparece en el registro remoto.');
+                } catch (verifyError) {
+                  console.error('Verificación de alta de alumno:', verifyError);
+                  this.students = this.students.filter(x => x.email !== email);
+                  Swal.fire({ icon: 'error', title: 'Registro no verificado', text: 'No pudimos confirmar que el alumno quedara guardado en JSONBin. No intentes registrarlo repetidamente; revisa la conexión e inténtalo de nuevo.' });
+                  return;
+                }
               }
               localStorage.setItem('lancaster_student_name', st.name);
               localStorage.setItem('lancaster_student_email', st.email);
@@ -4763,10 +4779,23 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
           if (!name) { Swal.fire('Falta el nombre', 'Escribe el nombre completo del alumno.', 'warning'); return; }
           if (!this.isInstEmail(email)) { Swal.fire('Correo no válido', 'Debe ser un correo institucional que termine en ' + STUDENT_DOMAIN + '.', 'warning'); return; }
           if (this.students.some(x => x.email === email)) { Swal.fire('Ya está registrado', 'Ese correo ya existe en la lista.', 'info'); return; }
+          const previousStudents = this.students;
           this.students = [...this.students, { email, name, createdAt: Date.now() }];
-          await this.saveToCloud();
+          const saved = await this.saveToCloud();
+          if (!saved) { this.students = previousStudents; return; }
+          try {
+            const check = await fetch(`https://api.jsonbin.io/v3/b/${this.binId}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+            if (!check.ok) throw new Error('HTTP ' + check.status);
+            const remote = (await check.json()).record || {};
+            if (!Array.isArray(remote.students) || !remote.students.some(x => x.email === email && x.name === name)) throw new Error('Alumno ausente en el registro remoto.');
+          } catch (e) {
+            console.error('Verificación de alta de alumno:', e);
+            this.students = previousStudents;
+            Swal.fire({ icon: 'error', title: 'Registro no verificado', text: 'JSONBin no confirmó la presencia del alumno. No se mostrará como registrado.' });
+            return;
+          }
           this.stNew = { name: '', email: '' };
-          Swal.fire({ toast: true, position: 'top-end', icon: 'success', timer: 2000, showConfirmButton: false, title: 'Alumno registrado' });
+          Swal.fire({ toast: true, position: 'top-end', icon: 'success', timer: 2000, showConfirmButton: false, title: 'Alumno registrado y verificado en la nube' });
         },
 
         async importStudents() {
@@ -4783,9 +4812,27 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
             if (list.some(x => x.email === email)) { dup++; return; }
             list.push({ email, name, createdAt: Date.now() }); added++;
           });
-          if (added) { this.students = list; await this.saveToCloud(); }
+          if (added) {
+            const previousStudents = this.students;
+            this.students = list;
+            const saved = await this.saveToCloud();
+            if (!saved) { this.students = previousStudents; return; }
+            try {
+              const check = await fetch(`https://api.jsonbin.io/v3/b/${this.binId}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+              if (!check.ok) throw new Error('HTTP ' + check.status);
+              const remote = (await check.json()).record || {};
+              const remoteEmails = new Set((remote.students || []).map(x => x.email));
+              const allAddedPresent = list.filter(x => !previousStudents.some(p => p.email === x.email)).every(x => remoteEmails.has(x.email));
+              if (!allAddedPresent) throw new Error('Faltan alumnos en el registro remoto.');
+            } catch (e) {
+              console.error('Verificación de importación de alumnos:', e);
+              this.students = previousStudents;
+              Swal.fire({ icon: 'error', title: 'Importación no verificada', text: 'No pudimos confirmar todos los alumnos en JSONBin. No se marcarán como registrados.' });
+              return;
+            }
+          }
           this.stImport = bad.join('\n');
-          Swal.fire({ icon: bad.length ? 'warning' : 'success', title: added + ' alumno(s) registrado(s)', html: (dup ? dup + ' ya estaban registrados.<br>' : '') + (bad.length ? bad.length + ' línea(s) con problemas (sin nombre o sin correo ' + STUDENT_DOMAIN + ') quedaron en el cuadro para que las corrijas.' : '') });
+          Swal.fire({ icon: bad.length ? 'warning' : 'success', title: added + ' alumno(s) registrado(s) y verificado(s)', html: (dup ? dup + ' ya estaban registrados.<br>' : '') + (bad.length ? bad.length + ' línea(s) con problemas (sin nombre o sin correo ' + STUDENT_DOMAIN + ') quedaron en el cuadro para que las corrijas.' : '') });
         },
 
         async removeStudent(st) {
