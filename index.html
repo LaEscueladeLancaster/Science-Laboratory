@@ -3931,7 +3931,11 @@ function appData() {
             headers: { 'Content-Type': 'application/json', 'X-Access-Key': this.getAccessKey() },
             body: JSON.stringify(payload)
           });
-          if (!response.ok) throw new Error('No se pudo guardar el bin ' + binId + ' (HTTP ' + response.status + ').');
+          if (!response.ok) {
+            let detail = '';
+            try { detail = (await response.text()).slice(0, 500); } catch (_) {}
+            throw new Error('No se pudo guardar el bin ' + binId + ' (HTTP ' + response.status + '). ' + detail);
+          }
           return true;
         },
 
@@ -4072,6 +4076,41 @@ function appData() {
           this._cloudFetchInFlight = cloudFetchTask;
           try { return await cloudFetchTask; }
           finally { if (this._cloudFetchInFlight === cloudFetchTask) this._cloudFetchInFlight = null; }
+        },
+
+        // Guardado específico para agendar/editar prácticas: no depende de que
+        // los bins de usuarios, biblioteca u horarios acepten una escritura.
+        // Primero persiste el delta de inventario y después los registros de prácticas.
+        async savePracticeDataToCloud() {
+          if (this._cloudPracticeSaveInFlight) {
+            try { await this._cloudPracticeSaveInFlight; } catch (_) {}
+            return this.savePracticeDataToCloud();
+          }
+          const task = (async () => {
+            this.isLoading = true;
+            try {
+              const inventoryPayload = { invDelta: this.makeInvDelta(), inventoryMovements: this.inventoryMovements || [] };
+              const practicesPayload = {
+                practiceDataMigrated: true,
+                migratedFrom: this.binId,
+                bookings: this.bookings || [],
+                practiceTemplates: this.practiceTemplates || [],
+                stationery: this.stationery || [],
+                vales: this.vales || []
+              };
+              await this.writeCloudBin(this.bins.inventory, inventoryPayload);
+              await this.writeCloudBin(this.bins.practices, practicesPayload);
+              this._lastCloudSaveAt = Date.now();
+              return true;
+            } catch (e) {
+              console.error('Error al guardar prácticas e inventario:', e);
+              this._lastCloudSaveError = e.message || 'Error de conexión';
+              return false;
+            } finally { this.isLoading = false; }
+          })();
+          this._cloudPracticeSaveInFlight = task;
+          try { return await task; }
+          finally { if (this._cloudPracticeSaveInFlight === task) this._cloudPracticeSaveInFlight = null; }
         },
 
         async saveToCloud() {
@@ -5516,23 +5555,66 @@ get pendingBoard() {
         },
 
         async downloadBackup() {
+          const labels = [
+            ['practices', 'Prácticas, papelería y vales'],
+            ['inventory', 'Inventario y reactivos'],
+            ['users', 'Usuarios y permisos'],
+            ['library', 'Biblioteca y préstamos'],
+            ['schedules', 'Horarios']
+          ];
           try {
-            const [legacyMain, practices, inventory, users, library, schedules] = await Promise.all([
-              this.readCloudBin(this.binId), this.readCloudBin(this.bins.practices),
-              this.readCloudBin(this.bins.inventory), this.readCloudBin(this.bins.users),
-              this.readCloudBin(this.bins.library), this.readCloudBin(this.bins.schedules)
-            ]);
-            const combined = { ...legacyMain, ...inventory, ...users, ...library, ...schedules, ...practices };
+            // Los cinco bins nuevos son la fuente principal del respaldo.
+            // El bin histórico se intenta leer solo como complemento y nunca se escribe.
+            const parts = {};
+            for (const [key, label] of labels) {
+              try { parts[key] = await this.readCloudBin(this.bins[key]); }
+              catch (err) { throw new Error('Falló la lectura de "' + label + '" (bin ' + this.bins[key] + '): ' + (err.message || err)); }
+            }
+            let legacyMain = {};
+            let legacyReadWarning = '';
+            try { legacyMain = await this.readCloudBin(this.binId); }
+            catch (err) {
+              legacyReadWarning = 'No se pudo consultar el bin histórico (' + (err.message || err) + ').';
+              // Si la migración no está confirmada, no se puede garantizar que el nuevo
+              // bin contenga todavía los registros antiguos: detener para no dar respaldo incompleto.
+              if (parts.practices.practiceDataMigrated !== true) {
+                throw new Error(legacyReadWarning + ' El nuevo bin de prácticas aún no confirma la migración; no se generó un respaldo incompleto.');
+              }
+            }
+            if (!parts.practices || parts.practices.practiceDataMigrated !== true || !Array.isArray(parts.practices.bookings)) {
+              throw new Error('El bin de prácticas no confirma una migración completa o no contiene una lista válida de prácticas. No se generó un respaldo incompleto.');
+            }
+            if (!parts.inventory.invDelta || !parts.users.profiles || !Array.isArray(parts.library.libraryBooks) || !parts.schedules.scheduleFiles) {
+              throw new Error('La estructura de uno de los cinco bins nuevos no es válida. No se generó un respaldo incompleto.');
+            }
+            const combined = {
+              ...legacyMain,
+              ...parts.inventory,
+              ...parts.users,
+              ...parts.library,
+              ...parts.schedules,
+              ...parts.practices,
+              _backupInfo: {
+                createdAt: new Date().toISOString(),
+                source: 'Bitácora multi-bin',
+                historicalBinRead: !legacyReadWarning,
+                historicalBinWarning: legacyReadWarning || null,
+                bins: { practices: this.bins.practices, inventory: this.bins.inventory, users: this.bins.users, library: this.bins.library, schedules: this.bins.schedules, historical: this.binId },
+                counts: { bookings: parts.practices.bookings.length, libraryBooks: parts.library.libraryBooks.length, students: Array.isArray(parts.users.students) ? parts.users.students.length : 0 }
+              }
+            };
+            const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(combined, null, 1)], { type: 'application/json' }));
             const a = document.createElement('a');
-            a.href = URL.createObjectURL(new Blob([JSON.stringify(combined, null, 1)], { type: 'application/json' }));
+            a.href = blobUrl;
             a.download = 'respaldo_bitacora_' + this.localStr(new Date()) + '.json';
             document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
             this.lastBackup = Date.now();
             localStorage.setItem('lancaster_last_backup', String(this.lastBackup));
-            Swal.fire({ icon: 'success', title: 'Respaldo descargado', text: 'Incluye los datos de los seis bins. Guárdalo en un lugar seguro (Drive institucional).', timer: 2500, showConfirmButton: false });
+            Swal.fire({ icon: 'success', title: 'Respaldo descargado', text: 'Incluye los cinco bins nuevos y ' + parts.practices.bookings.length + ' prácticas.' + (legacyReadWarning ? ' Aviso: ' + legacyReadWarning : ' El bin histórico también se pudo consultar.'), timer: 5000, showConfirmButton: true });
           } catch (e) {
-            console.error('Respaldo de los cinco bins:', e);
-            Swal.fire('No se pudo descargar', 'No se pudo leer alguno de los seis bins. Revisa la conexión y los permisos.', 'error');
+            console.error('Error al descargar respaldo multi-bin:', e);
+            Swal.fire({ icon: 'error', title: 'No se pudo descargar el respaldo', text: e.message || 'Error de conexión o permisos. Revisa la consola para más detalles.' });
           }
         },
 
@@ -6781,7 +6863,7 @@ cfgApplyPreset(c, p) {
             }
           }
 
-          const cloudSaved = await this.saveToCloud();
+          const cloudSaved = await this.savePracticeDataToCloud();
           if (!cloudSaved) {
             // JSONBin no confirmó el PUT: revertir la práctica y sus reservas
             // de inventario, mantener abierto el formulario y guardar el borrador.
@@ -6792,7 +6874,7 @@ cfgApplyPreset(c, p) {
             Swal.fire({
               icon: 'error',
               title: 'La práctica no se registró',
-              html: 'El servidor no confirmó el guardado en la nube. <b>No se cerró el formulario ni se borró tu captura.</b><br><br>Revisa tu conexión y vuelve a pulsar Guardar. Si el problema continúa, informa a la administración.',
+              html: 'El servidor no confirmó el guardado en la nube. <b>No se cerró el formulario ni se borró tu captura.</b><br><br><b>Detalle técnico:</b> ' + this.esc(this._lastCloudSaveError || 'No se recibió una respuesta válida de JSONBin.') + '<br><br>El bin original permanece intacto. Comparte este mensaje con Administración si vuelve a ocurrir.',
               confirmButtonText: 'Volver al formulario',
               confirmButtonColor: '#c8102e',
               allowOutsideClick: false
