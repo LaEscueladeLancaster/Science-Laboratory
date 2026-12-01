@@ -3934,7 +3934,9 @@ function appData() {
           if (!response.ok) {
             let detail = '';
             try { detail = (await response.text()).slice(0, 500); } catch (_) {}
-            throw new Error('No se pudo guardar el bin ' + binId + ' (HTTP ' + response.status + '). ' + detail);
+            const payloadBytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+            console.error('JSONBin rechazó la escritura', { binId, payloadBytes, fields: Object.fromEntries(Object.entries(payload || {}).map(([k,v]) => [k, new TextEncoder().encode(JSON.stringify(v)).length])) });
+            throw new Error('No se pudo guardar el bin ' + binId + ' (HTTP ' + response.status + ', carga aproximada: ' + payloadBytes + ' bytes). ' + detail);
           }
           return true;
         },
@@ -4078,6 +4080,25 @@ function appData() {
           finally { if (this._cloudFetchInFlight === cloudFetchTask) this._cloudFetchInFlight = null; }
         },
 
+        // El catálogo institucional de prácticas vive dentro del HTML y no debe
+        // copiarse completo a JSONBin: pesa más de 100 KB por sí solo. En la nube
+        // solo se guardan plantillas personalizadas o cambios reales sobre una base.
+        getCloudPracticeTemplates() {
+          const clean = (template) => {
+            const copy = JSON.parse(JSON.stringify(template || {}));
+            delete copy.updatedAt;
+            delete copy.updatedBy;
+            if (Array.isArray(copy.materialsList)) copy.materialsList = copy.materialsList.map(item => { const x = { ...item }; delete x.invId; delete x.assignedVariant; delete x.baseKey; return x; });
+            if (Array.isArray(copy.reagentsList)) copy.reagentsList = copy.reagentsList.map(item => { const x = { ...item }; delete x.invId; delete x.assignedVariant; delete x.baseKey; return x; });
+            return JSON.stringify(copy);
+          };
+          const builtins = new Map((BUILTIN_PRACTICE_TEMPLATES || []).map(t => [String(t.id), t]));
+          return (this.practiceTemplates || []).filter(t => {
+            const base = builtins.get(String(t && t.id));
+            return !base || clean(t) !== clean(base);
+          });
+        },
+
         // Guardado específico para agendar/editar prácticas: no depende de que
         // los bins de usuarios, biblioteca u horarios acepten una escritura.
         // Primero persiste el delta de inventario y después los registros de prácticas.
@@ -4094,7 +4115,7 @@ function appData() {
                 practiceDataMigrated: true,
                 migratedFrom: this.binId,
                 bookings: this.bookings || [],
-                practiceTemplates: this.practiceTemplates || [],
+                practiceTemplates: this.getCloudPracticeTemplates(),
                 stationery: this.stationery || [],
                 vales: this.vales || []
               };
@@ -4129,7 +4150,7 @@ function appData() {
                 practiceDataMigrated: true,
                 migratedFrom: this.binId,
                 bookings: this.bookings || [],
-                practiceTemplates: this.practiceTemplates || [],
+                practiceTemplates: this.getCloudPracticeTemplates(),
                 stationery: this.stationery || [],
                 vales: this.vales || []
               };
@@ -4138,6 +4159,8 @@ function appData() {
               await this.writeCloudBin(this.bins.library, libraryPayload);
               await this.writeCloudBin(this.bins.schedules, schedulesPayload);
               // Este es el único destino de escritura para prácticas, papelería y vales.
+              // Las 69 plantillas institucionales permanecen en el HTML; solo se guardan
+              // plantillas nuevas o modificaciones para mantener el registro bajo 100 KB.
               await this.writeCloudBin(this.bins.practices, practicesPayload);
               this._lastCloudSaveAt = Date.now();
               return true;
