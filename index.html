@@ -3632,15 +3632,15 @@ function appData() {
         // Nueva nube JSONBin. La Access Key queda integrada en este archivo HTML.
         // Sustituye el texto PEGAR_ACCESS_KEY_AQUI por la clave real creada en JSONBin.
         // Usa una Access Key limitada; nunca coloques aquí la Master Key.
-        // Bin principal: prácticas, papelería y vales. No se cambia su ID.
+        // Bin original: respaldo histórico de solo lectura. No se cambia su ID.
         binId: '6af4a14aac6210605a803608',
-        // Bins secundarios creados para mantener cada registro por debajo del límite de JSONBin.
+        // Bins secundarios. El bin de prácticas se reinicia en un contenedor nuevo para dejar atrás los registros de prueba.
         bins: {
           inventory: '6b0f00429ae09061bb8f9e81',
           users: '6b0f005975de94618d3b4cc5',
           library: '6b0f006b9ae09061bb8f9ef3',
           schedules: '6b0f00b99ae09061bb8f9ff5',
-          practices: '6b0f067d75de94618d3b5ef6'
+          practices: '6b0f2c919ae09061bb9010da'
         },
         accessKey: '$2a$10$2H5//pG4lpiBnHq5CfPO3e2RC2DBdgw/Kb9kJkTtzzNDNDRAtAd8W',
         getAccessKey() {
