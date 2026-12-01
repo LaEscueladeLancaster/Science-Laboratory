@@ -3639,7 +3639,8 @@ function appData() {
           inventory: '6b0f00429ae09061bb8f9e81',
           users: '6b0f005975de94618d3b4cc5',
           library: '6b0f006b9ae09061bb8f9ef3',
-          schedules: '6b0f00b99ae09061bb8f9ff5'
+          schedules: '6b0f00b99ae09061bb8f9ff5',
+          practices: '6b0f067d75de94618d3b5ef6'
         },
         accessKey: '$2a$10$H5XXxjipvJl1./6ilPk8vuFUT6LNNx2L0Paw1L6UN.VdrSPoEBjmu',
         getAccessKey() {
@@ -3939,27 +3940,69 @@ function appData() {
           const cloudFetchTask = (async () => {
             if (!silent) this.isLoading = true;
             try {
-              // Se leen los cinco bins antes de modificar el estado local. Si uno falla,
-              // no se continúa con una sincronización incompleta ni se sobrescribe información.
-              const [mainRec, inventoryRec, usersRec, libraryRec, schedulesRec] = await Promise.all([
+              // El bin original se consulta SOLO para recuperar los datos históricos.
+              // Nunca se escribe en él: alcanzó el límite del plan gratuito.
+              const [legacyMainRec, practicesRec, inventoryRec, usersRec, libraryRec, schedulesRec] = await Promise.all([
                 this.readCloudBin(this.binId),
+                this.readCloudBin(this.bins.practices),
                 this.readCloudBin(this.bins.inventory),
                 this.readCloudBin(this.bins.users),
                 this.readCloudBin(this.bins.library),
                 this.readCloudBin(this.bins.schedules)
               ]);
               this._lastCloudSyncAt = Date.now();
-              const main = Array.isArray(mainRec) ? { bookings: mainRec } : (mainRec || {});
-              // Validación de estructura: evita guardar encima de un bin vacío o equivocado.
+              const legacyMain = Array.isArray(legacyMainRec) ? { bookings: legacyMainRec } : (legacyMainRec || {});
               if (!inventoryRec.invDelta || !usersRec.profiles || !Array.isArray(libraryRec.libraryBooks) || !schedulesRec.scheduleFiles) {
                 throw new Error('La estructura de uno de los bins secundarios no coincide con el respaldo cargado. No se guardó ningún cambio.');
               }
-              const legacySplitDataPresent = ['invDelta','inventoryMovements','profiles','students','extraUsers','libraryBooks','librarySeedVersion','bookLoans','interLoans','scheduleFiles','inactiveUsers','scheduleSeedVersion'].some(key => Object.prototype.hasOwnProperty.call(main, key));
-              // Los datos secundarios tienen prioridad sobre las copias antiguas que
-              // pudieran seguir presentes en el bin original durante la transición.
-              const rec = { ...main, ...inventoryRec, ...usersRec, ...libraryRec, ...schedulesRec };
-              this.bookings = Array.isArray(rec.bookings) ? rec.bookings : [];
-              const cloudPracticeTemplates = Array.isArray(rec.practiceTemplates) ? rec.practiceTemplates : [];
+
+              // La migración se ejecuta una sola vez. Antes de marcarla, se exige
+              // encontrar bookings reales en el bin histórico; así no se copia una lista vacía.
+              const practiceDataMigrated = practicesRec.practiceDataMigrated === true;
+              let practiceSource;
+              if (practiceDataMigrated) {
+                if (!Array.isArray(practicesRec.bookings)) {
+                  throw new Error('El nuevo bin de prácticas está marcado como migrado, pero no contiene una lista válida de prácticas. No se modificó ningún bin.');
+                }
+                practiceSource = practicesRec;
+              } else {
+                if (!Array.isArray(legacyMain.bookings) || legacyMain.bookings.length === 0) {
+                  throw new Error('No se encontraron prácticas en el bin original. Se detuvo la migración para evitar copiar una lista vacía.');
+                }
+                practiceSource = {
+                  bookings: legacyMain.bookings,
+                  practiceTemplates: Array.isArray(legacyMain.practiceTemplates) ? legacyMain.practiceTemplates : [],
+                  stationery: Array.isArray(legacyMain.stationery) ? legacyMain.stationery : [],
+                  vales: Array.isArray(legacyMain.vales) ? legacyMain.vales : []
+                };
+                // Escribir exclusivamente en el nuevo bin de prácticas. El bin original
+                // permanece intacto y en modo de solo lectura.
+                await this.writeCloudBin(this.bins.practices, {
+                  practiceDataMigrated: true,
+                  migratedFrom: this.binId,
+                  migratedAt: new Date().toISOString(),
+                  bookings: practiceSource.bookings,
+                  practiceTemplates: practiceSource.practiceTemplates,
+                  stationery: practiceSource.stationery,
+                  vales: practiceSource.vales
+                });
+                const migrationCheck = await this.readCloudBin(this.bins.practices);
+                if (migrationCheck.practiceDataMigrated !== true || !Array.isArray(migrationCheck.bookings) || migrationCheck.bookings.length !== practiceSource.bookings.length) {
+                  throw new Error('JSONBin no confirmó la copia completa de las prácticas. El bin original sigue intacto; no continúes todavía.');
+                }
+              }
+
+              const legacySplitDataPresent = ['invDelta','inventoryMovements','profiles','students','extraUsers','libraryBooks','librarySeedVersion','bookLoans','interLoans','scheduleFiles','inactiveUsers','scheduleSeedVersion'].some(key => Object.prototype.hasOwnProperty.call(legacyMain, key));
+              const rec = {
+                ...legacyMain,
+                ...inventoryRec,
+                ...usersRec,
+                ...libraryRec,
+                ...schedulesRec,
+                ...practiceSource
+              };
+              this.bookings = practiceSource.bookings;
+              const cloudPracticeTemplates = Array.isArray(practiceSource.practiceTemplates) ? practiceSource.practiceTemplates : [];
               const mergedPracticeTemplates = BUILTIN_PRACTICE_TEMPLATES.map(t => JSON.parse(JSON.stringify(t)));
               cloudPracticeTemplates.forEach(t => {
                 const i = mergedPracticeTemplates.findIndex(x => x.id === t.id || (String(x.name || '').trim().toLowerCase() === String(t.name || '').trim().toLowerCase() && x.subject === t.subject));
@@ -3978,8 +4021,8 @@ function appData() {
                 this.inventoryMovements = [...localInventoryBackup.inventoryMovements.filter(m => !knownMovementIds.has(String(m.id))), ...this.inventoryMovements];
               }
               this.profiles = rec.profiles || {};
-              this.stationery = rec.stationery || [];
-              this.vales = rec.vales || [];
+              this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
+              this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
               this.students = Array.isArray(rec.students) ? rec.students : [];
               this.extraUsers = Array.isArray(rec.extraUsers) ? rec.extraUsers : [];
               this.libraryBooks = Array.isArray(rec.libraryBooks) ? rec.libraryBooks : [];
@@ -4015,11 +4058,13 @@ function appData() {
                 seedDataImported = true;
               }
               this.applyRoster(rec);
+              // Si hay datos semilla que guardar, saveToCloud escribe en los cuatro
+              // bins secundarios y en el nuevo bin de prácticas; nunca en el original.
               if (seedDataImported || legacySplitDataPresent) await this.saveToCloud();
               await this.autoAssignPending();
             } catch (e) {
-              console.error('Error al sincronizar los cinco bins:', e);
-              if (!silent && window.Swal) Swal.fire({ icon: 'error', title: 'No se pudo completar la sincronización', text: 'No se modificaron los bins. Revisa que la misma Access Key tenga permiso para los cuatro bins nuevos. Detalle: ' + (e.message || 'Error de conexión') });
+              console.error('Error al sincronizar los bins:', e);
+              if (!silent && window.Swal) Swal.fire({ icon: 'error', title: 'No se pudo completar la sincronización', text: 'No se modificó el bin original. Revisa la Access Key y los permisos de los cinco bins nuevos. Detalle: ' + (e.message || 'Error de conexión') });
             } finally {
               this.isLoading = false;
             }
@@ -4037,28 +4082,29 @@ function appData() {
           const saveTask = (async () => {
             this.isLoading = true;
             try {
-              // Se guardan primero los bins secundarios y al final el principal.
-              // Así nunca se vuelve a enviar el registro completo de más de 100 KB.
               const inventoryPayload = { invDelta: this.makeInvDelta(), inventoryMovements: this.inventoryMovements || [] };
               const usersPayload = { profiles: this.profiles || {}, students: this.students || [], extraUsers: this.extraUsers || [], inactiveUsers: this.inactiveUsers || [] };
               const libraryPayload = { libraryBooks: this.libraryBooks || [], librarySeedVersion: this.librarySeedVersion || 1, bookLoans: this.bookLoans || [], interLoans: this.interLoans || [] };
               const schedulesPayload = { scheduleFiles: this.scheduleFiles || {}, scheduleSeedVersion: this.scheduleSeedVersion || 4 };
-              await this.writeCloudBin(this.bins.inventory, inventoryPayload);
-              await this.writeCloudBin(this.bins.users, usersPayload);
-              await this.writeCloudBin(this.bins.library, libraryPayload);
-              await this.writeCloudBin(this.bins.schedules, schedulesPayload);
-              const mainPayload = {
+              const practicesPayload = {
+                practiceDataMigrated: true,
+                migratedFrom: this.binId,
                 bookings: this.bookings || [],
                 practiceTemplates: this.practiceTemplates || [],
                 stationery: this.stationery || [],
                 vales: this.vales || []
               };
-              await this.writeCloudBin(this.binId, mainPayload);
+              await this.writeCloudBin(this.bins.inventory, inventoryPayload);
+              await this.writeCloudBin(this.bins.users, usersPayload);
+              await this.writeCloudBin(this.bins.library, libraryPayload);
+              await this.writeCloudBin(this.bins.schedules, schedulesPayload);
+              // Este es el único destino de escritura para prácticas, papelería y vales.
+              await this.writeCloudBin(this.bins.practices, practicesPayload);
               this._lastCloudSaveAt = Date.now();
               return true;
             } catch (e) {
-              console.error('Error al guardar los cinco bins:', e);
-              Swal.fire({ icon: 'error', title: 'Error de conexión', text: 'No se pudieron confirmar todos los cambios en los cinco bins. No repitas la operación todavía. Detalle: ' + (e.message || 'Error de conexión') });
+              console.error('Error al guardar los bins:', e);
+              Swal.fire({ icon: 'error', title: 'Error de conexión', text: 'No se pudieron confirmar todos los cambios en los bins secundarios y de prácticas. El bin original permanece intacto. No repitas la operación todavía. Detalle: ' + (e.message || 'Error de conexión') });
               return false;
             } finally { this.isLoading = false; }
           })();
@@ -4066,7 +4112,6 @@ function appData() {
           try { return await saveTask; }
           finally { if (this._cloudSaveInFlight === saveTask) this._cloudSaveInFlight = null; }
         },
-
         get sortedListBookings() {
           return [...this.filteredListBookings].sort((a, b) => (a.createdAt || a.id) - (b.createdAt || b.id));
         },
@@ -5472,22 +5517,22 @@ get pendingBoard() {
 
         async downloadBackup() {
           try {
-            const [main, inventory, users, library, schedules] = await Promise.all([
-              this.readCloudBin(this.binId), this.readCloudBin(this.bins.inventory),
-              this.readCloudBin(this.bins.users), this.readCloudBin(this.bins.library),
-              this.readCloudBin(this.bins.schedules)
+            const [legacyMain, practices, inventory, users, library, schedules] = await Promise.all([
+              this.readCloudBin(this.binId), this.readCloudBin(this.bins.practices),
+              this.readCloudBin(this.bins.inventory), this.readCloudBin(this.bins.users),
+              this.readCloudBin(this.bins.library), this.readCloudBin(this.bins.schedules)
             ]);
-            const combined = { ...main, ...inventory, ...users, ...library, ...schedules };
+            const combined = { ...legacyMain, ...inventory, ...users, ...library, ...schedules, ...practices };
             const a = document.createElement('a');
             a.href = URL.createObjectURL(new Blob([JSON.stringify(combined, null, 1)], { type: 'application/json' }));
             a.download = 'respaldo_bitacora_' + this.localStr(new Date()) + '.json';
             document.body.appendChild(a); a.click(); a.remove();
             this.lastBackup = Date.now();
             localStorage.setItem('lancaster_last_backup', String(this.lastBackup));
-            Swal.fire({ icon: 'success', title: 'Respaldo descargado', text: 'Incluye los datos de los cinco bins. Guárdalo en un lugar seguro (Drive institucional).', timer: 2500, showConfirmButton: false });
+            Swal.fire({ icon: 'success', title: 'Respaldo descargado', text: 'Incluye los datos de los seis bins. Guárdalo en un lugar seguro (Drive institucional).', timer: 2500, showConfirmButton: false });
           } catch (e) {
             console.error('Respaldo de los cinco bins:', e);
-            Swal.fire('No se pudo descargar', 'No se pudo leer alguno de los cinco bins. Revisa la conexión y los permisos.', 'error');
+            Swal.fire('No se pudo descargar', 'No se pudo leer alguno de los seis bins. Revisa la conexión y los permisos.', 'error');
           }
         },
 
