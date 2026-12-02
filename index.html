@@ -3948,7 +3948,9 @@ function appData() {
             try {
               // El bin original se consulta SOLO para recuperar los datos históricos.
               // Nunca se escribe en él: alcanzó el límite del plan gratuito.
-              const [legacyMainRec, practicesRec, inventoryRec, usersRec, libraryRec, schedulesRec] = await Promise.all([
+              // La lectura del bin de prácticas es independiente: un fallo en otro
+              // bin secundario no debe ocultar prácticas que sí están guardadas.
+              const reads = await Promise.allSettled([
                 this.readCloudBin(this.binId),
                 this.readCloudBin(this.bins.practices),
                 this.readCloudBin(this.bins.inventory),
@@ -3957,9 +3959,16 @@ function appData() {
                 this.readCloudBin(this.bins.schedules)
               ]);
               this._lastCloudSyncAt = Date.now();
+              const readValue = (i) => reads[i].status === 'fulfilled' ? reads[i].value : {};
+              const legacyMainRec = readValue(0);
+              const practicesRec = readValue(1);
+              const inventoryRec = readValue(2);
+              const usersRec = readValue(3);
+              const libraryRec = readValue(4);
+              const schedulesRec = readValue(5);
               const legacyMain = Array.isArray(legacyMainRec) ? { bookings: legacyMainRec } : (legacyMainRec || {});
-              if (!inventoryRec.invDelta || !usersRec.profiles || !Array.isArray(libraryRec.libraryBooks) || !schedulesRec.scheduleFiles) {
-                throw new Error('La estructura de uno de los bins secundarios no coincide con el respaldo cargado. No se guardó ningún cambio.');
+              if (reads[1].status !== 'fulfilled') {
+                throw new Error('No se pudo leer el bin de prácticas. No se modificó ningún dato.');
               }
 
               // La migración se ejecuta una sola vez. Antes de marcarla, se exige
@@ -3971,6 +3980,11 @@ function appData() {
                   throw new Error('El nuevo bin de prácticas está marcado como migrado, pero no contiene una lista válida de prácticas. No se modificó ningún bin.');
                 }
                 practiceSource = practicesRec;
+                // Los registros confirmados en JSONBin se muestran aunque otro
+                // bin secundario falle al cargar.
+                this.bookings = practiceSource.bookings;
+                this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
+                this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
               } else {
                 if (!Array.isArray(legacyMain.bookings) || legacyMain.bookings.length === 0) {
                   throw new Error('No se encontraron prácticas en el bin original. Se detuvo la migración para evitar copiar una lista vacía.');
@@ -3997,6 +4011,13 @@ function appData() {
                   throw new Error('JSONBin no confirmó la copia completa de las prácticas. El bin original sigue intacto; no continúes todavía.');
                 }
               }
+
+              if (reads.slice(2).some(r => r.status !== 'fulfilled') || !inventoryRec.invDelta || !usersRec.profiles || !Array.isArray(libraryRec.libraryBooks) || !schedulesRec.scheduleFiles) {
+                throw new Error('Las prácticas sí se cargaron desde su bin, pero uno de los otros bins secundarios no pudo leerse o tiene una estructura distinta. No se guardó ningún cambio.');
+              }
+              this.bookings = practiceSource.bookings;
+              this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
+              this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
 
               const legacySplitDataPresent = ['invDelta','inventoryMovements','profiles','students','extraUsers','libraryBooks','librarySeedVersion','bookLoans','interLoans','scheduleFiles','inactiveUsers','scheduleSeedVersion'].some(key => Object.prototype.hasOwnProperty.call(legacyMain, key));
               const rec = {
@@ -7429,7 +7450,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
 
         openChemicalSafetyMatrix() {
           const classLabels = {
-            '0':'Sin peligro de transporte declarado (posible separador)',
+            '0':'Sin peligro de transporte declarado (no implica compatibilidad)',
             '1':'Clase 1 · Explosivos', '2':'Clase 2 · Gases', '3':'Clase 3 · Líquidos inflamables',
             '4.1':'Clase 4.1 · Sólidos inflamables / autorreactivos', '4.2':'Clase 4.2 · Combustión espontánea',
             '4.3':'Clase 4.3 · Peligroso al contacto con agua', '5.1':'Clase 5.1 · Sustancias comburentes',
@@ -7445,37 +7466,85 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
             return (ai<0?999:ai)-(bi<0?999:bi) || String(a.name).localeCompare(String(b.name),'es');
           });
           const esc = v => this.esc(v ?? '');
-          const verified = d => !!(d?.sdsSource && d?.sdsDate && d?.reviewConfirmed);
-          const relation = (a,b) => {
-            if (String(a.id) === String(b.id)) return 'self';
-            const ad=a.safetyData||{}, bd=b.safetyData||{};
-            const ai=Array.isArray(ad.incompatibleWith)?ad.incompatibleWith.map(String):[];
-            const bi=Array.isArray(bd.incompatibleWith)?bd.incompatibleWith.map(String):[];
-            const ac=Array.isArray(ad.compatibleWith)?ad.compatibleWith.map(String):[];
-            const bc=Array.isArray(bd.compatibleWith)?bd.compatibleWith.map(String):[];
-            if ((verified(ad) && ai.includes(String(b.id))) || (verified(bd) && bi.includes(String(a.id)))) return 'incompatible';
-            if (verified(ad) && verified(bd) && ac.includes(String(b.id)) && bc.includes(String(a.id))) return 'compatible';
-            return 'pending';
+          const verified = d => !!(d?.sdsSource && d?.sdsDate && d?.reviewConfirmed && d?.signal && d?.pictograms && d?.hStatements);
+          const norm = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+          const list = v => Array.isArray(v) ? v.map(String) : String(v ?? '').split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean);
+          const textOf = (it) => { const d=it.safetyData||{}; return norm([it.name,it.formula,it.cas,d.composition,d.incompatibilities,d.validationNotes,d.organic,d.physicalState,d.hStatements,d.pictograms].join(' ')); };
+          const pictos = it => list(it.safetyData?.pictograms).join(' ').match(/GHS0[1-9]/g)?.filter((v,i,a)=>a.indexOf(v)===i) || [];
+          const hasNameReference = (text, other) => {
+            const d=other.safetyData||{};
+            const candidates=[other.id,other.name,other.cas,d.cas,d.formula].filter(Boolean).map(norm).filter(x=>x.length>=3);
+            const hay=' '+norm(text)+' ';
+            return candidates.some(c=>hay.includes(' '+c+' '));
           };
-          const pictos = it => (String(it.safetyData?.pictograms||'').split(',').map(x=>x.trim()).filter(x=>/^GHS0[1-9]$/.test(x)).map(code=>`<img src="https://pubchem.ncbi.nlm.nih.gov/images/ghs/${code}.gif" alt="${code}" title="${code}" loading="lazy" style="width:25px;height:25px;object-fit:contain;display:inline-block">`).join(''));
-          const cell = status => status==='self' ? '<td class="matrix-cell p-2 border bg-slate-100 text-center text-slate-500">—</td>' : status==='incompatible' ? '<td class="matrix-cell p-2 border bg-red-600 text-white text-center font-black" title="Incompatibilidad indicada en al menos una FDS">✕</td>' : status==='compatible' ? '<td class="matrix-cell p-2 border bg-green-600 text-white text-center font-black" title="Compatibilidad confirmada expresamente en ambas FDS">✓</td>' : '<td class="matrix-cell p-2 border bg-yellow-300 text-amber-950 text-center font-black" title="Cruce pendiente: revisar composición (sección 3) e incompatibilidades (sección 10) de las FDS">?</td>';
-          const colHead = rs.slice().reverse().map(it=>`<th class="matrix-col-head p-2 border text-center min-w-[115px] align-bottom" data-col-class="${esc(it.safetyData?.transportClass||'ND')}" data-col-loc="${esc(it.loc||'')}" data-col-shelf="${esc(it.shelf||'')}"><div class="max-w-[125px] whitespace-normal font-bold">${esc(it.name)}</div><div class="flex justify-center flex-wrap gap-1 mt-1">${pictos(it)}</div><div class="text-[10px] text-slate-600">${esc(classLabels[it.safetyData?.transportClass || 'ND'] || 'Clase sin catalogar')}</div></th>`).join('');
+          const explicitlyIncompatible = (a,b) => {
+            const ad=a.safetyData||{}, bd=b.safetyData||{};
+            const aIds=list(ad.incompatibleWith), bIds=list(bd.incompatibleWith);
+            if (aIds.includes(String(b.id)) || bIds.includes(String(a.id))) return true;
+            // También reconoce referencias por nombre/CAS capturadas en el texto de FDS 10.
+            if (hasNameReference(ad.incompatibilities,b) || hasNameReference(bd.incompatibilities,a)) return true;
+            return false;
+          };
+          const redNetworkConflict = (a,b) => {
+            const ad=a.safetyData||{}, bd=b.safetyData||{};
+            const ap=pictos(a), bp=pictos(b), at=textOf(a), bt=textOf(b);
+            if (ap.includes('GHS01') || bp.includes('GHS01')) return 'Un reactivo explosivo requiere segregación absoluta.';
+            const aOx=ap.includes('GHS03'), bOx=bp.includes('GHS03');
+            const aFl=ap.includes('GHS02'), bFl=bp.includes('GHS02');
+            const aOrg=/\b(organico|organica|organic)\b/.test(at), bOrg=/\b(organico|organica|organic)\b/.test(bt);
+            if ((aOx && (bFl||bOrg)) || (bOx && (aFl||aOrg))) return 'Comburente con inflamable o compuesto orgánico.';
+            const acidRe=/(acido|acid|hcl|h2so4|hno3|h3po4|hclo4|acido sulfurico|acido nitrico|acido clorhidrico|acido perclorico)/;
+            const baseRe=/(hidroxido|hydroxide|naoh|koh|lioh|cao|amina|amine|amoniaco|ammonia|alcal|base fuerte)/;
+            const reactiveRe=/(metal alcalino|sodio metalico|potasio metalico|litio metalico|carburo|sulfito|hidruro metalico)/;
+            const aAcid=ap.includes('GHS05')&&acidRe.test(at), bAcid=bp.includes('GHS05')&&acidRe.test(bt);
+            const aBase=ap.includes('GHS05')&&baseRe.test(at), bBase=bp.includes('GHS05')&&baseRe.test(bt);
+            if ((aAcid&&bBase)||(bAcid&&aBase)) return 'Ácido corrosivo y base/álcali corrosivo: reacción exotérmica.';
+            if ((aAcid&&reactiveRe.test(bt))||(bAcid&&reactiveRe.test(at))) return 'Ácido corrosivo con metal reactivo, carburo o sulfito.';
+            const aWater=/\b(h260|h261)\b/.test(at), bWater=/\b(h260|h261)\b/.test(bt);
+            const aqueousRe=/(agua|acuos[oa]|solucion acuosa|water|aqueous|h2o)/;
+            const aAqueous=aqueousRe.test(String(ad.composition||'').toLowerCase()) || /\b(liquido|liquida)\b/.test(norm(ad.physicalState)) && aqueousRe.test(at);
+            const bAqueous=aqueousRe.test(String(bd.composition||'').toLowerCase()) || /\b(liquido|liquida)\b/.test(norm(bd.physicalState)) && aqueousRe.test(bt);
+            if ((aWater&&bAqueous)||(bWater&&aAqueous)) return 'Reactivo que libera gas inflamable al contacto con agua.';
+            return '';
+          };
+          const relation = (a,b) => {
+            if (String(a.id) === String(b.id)) return {status:'self',rule:'',reason:'Mismo reactivo',color:'#64748b'};
+            const ad=a.safetyData||{}, bd=b.safetyData||{};
+            // Regla OR: cualquier ficha puede declarar el par incompatible, incluso si está incompleta.
+            if (explicitlyIncompatible(a,b)) return {status:'incompatible',rule:'INCOMPATIBILIDAD_FDS',reason:'Incompatibilidad declarada por al menos una FDS.',color:'#dc2626'};
+            const networkReason=redNetworkConflict(a,b);
+            if (networkReason) return {status:'incompatible',rule:'INCOMPATIBILIDAD_FDS',reason:networkReason,color:'#dc2626'};
+            if (!verified(ad) || !verified(bd)) return {status:'pending',rule:'FICHA_SIN_VALIDAR',reason:'Una o ambas fichas SGA están incompletas o sin validar.',color:'#64748b'};
+            const ac=list(ad.compatibleWith).map(String), bc=list(bd.compatibleWith).map(String);
+            if (ac.includes(String(b.id)) && bc.includes(String(a.id))) return {status:'compatible',rule:'DOBLE_CONFIRMACION',reason:'Ambas fichas confirman mutuamente la compatibilidad.',color:'#16a34a'};
+            return {status:'precaution',rule:'SEGREGACION_SGA',reason:'Sin incompatibilidad detectada ni confirmación mutua: segregar físicamente.',color:'#eab308'};
+          };
+          const pictosHtml = it => pictos(it).map(code=>`<img src="https://pubchem.ncbi.nlm.nih.gov/images/ghs/${code}.gif" alt="${code}" title="${code}" loading="lazy" style="width:25px;height:25px;object-fit:contain;display:inline-block">`).join('');
+          const cell = (a,b) => {
+            const r=relation(a,b);
+            if(r.status==='self') return '<td class="matrix-cell p-2 border bg-slate-100 text-center text-slate-500">—</td>';
+            const cfg={incompatible:['bg-red-600 text-white','✕'],compatible:['bg-green-600 text-white','✓'],precaution:['bg-yellow-300 text-amber-950','!'],pending:['bg-slate-200 text-slate-700','?']}[r.status];
+            return `<td class="matrix-cell p-2 border ${cfg[0]} text-center font-black" data-result="${esc(r.status)}" data-color="${r.color}" data-rule="${esc(r.rule)}" title="${esc(r.rule+' · '+r.reason)}">${cfg[1]}</td>`;
+          };
+          const colHead = rs.slice().reverse().map(it=>`<th class="matrix-col-head p-2 border text-center min-w-[115px] align-bottom" data-col-class="${esc(it.safetyData?.transportClass||'ND')}" data-col-loc="${esc(it.loc||'')}" data-col-shelf="${esc(it.shelf||'')}"><div class="max-w-[125px] whitespace-normal font-bold">${esc(it.name)}</div><div class="flex justify-center flex-wrap gap-1 mt-1">${pictosHtml(it)}</div><div class="text-[10px] text-slate-600">${esc(classLabels[it.safetyData?.transportClass || 'ND'] || 'Clase sin catalogar')}</div></th>`).join('');
           const rowHtml = rs.map((a,i)=>{
             const cells = rs.slice().reverse().map((b,revIndex)=>{
               const originalIndex=rs.length-1-revIndex;
-              return originalIndex>=i ? cell(relation(a,b)).replace('<td ', `<td data-col-class="${esc(b.safetyData?.transportClass||'ND')}" data-col-loc="${esc(b.loc||'')}" data-col-shelf="${esc(b.shelf||'')}" `) : '<td class="p-2 border bg-slate-50"></td>';
+              return originalIndex>=i ? cell(a,b).replace('<td ', `<td data-col-class="${esc(b.safetyData?.transportClass||'ND')}" data-col-loc="${esc(b.loc||'')}" data-col-shelf="${esc(b.shelf||'')}" `) : '<td class="p-2 border bg-slate-50"></td>';
             }).join('');
             const d=a.safetyData||{};
-            return `<tr class="matrix-row" data-row-class="${esc(a.safetyData?.transportClass||'ND')}" data-row-loc="${esc(a.loc||'')}" data-row-shelf="${esc(a.shelf||'')}"><th class="p-2 border text-left sticky left-0 z-[1] bg-white min-w-[190px]"><div class="font-bold">${esc(a.name)}</div><div class="flex gap-1 mt-1">${pictos(a)}</div><div class="text-[10px] text-slate-600">${esc(classLabels[d.transportClass||'ND']||'Clase sin catalogar')}</div></th>${cells}</tr>`;
+            return `<tr class="matrix-row" data-row-class="${esc(d.transportClass||'ND')}" data-row-loc="${esc(a.loc||'')}" data-row-shelf="${esc(a.shelf||'')}"><th class="p-2 border text-left sticky left-0 z-[1] bg-white min-w-[190px]"><div class="font-bold">${esc(a.name)}</div><div class="flex gap-1 mt-1">${pictosHtml(a)}</div><div class="text-[10px] text-slate-600">${esc(classLabels[d.transportClass||'ND']||'Clase sin catalogar')}</div></th>${cells}</tr>`;
           }).join('');
           const groupSummary = order.filter(k=>rs.some(x=>String(x.safetyData?.transportClass||'ND')===k)).map(k=>{
             const items=rs.filter(x=>String(x.safetyData?.transportClass||'ND')===k);
             return `<section class="rounded-lg border p-2"><div class="font-bold text-sm">${esc(classLabels[k]||k)} <span class="font-normal text-slate-500">(${items.length})</span></div><div class="flex flex-wrap gap-1 mt-1">${items.map(x=>`<span class="rounded bg-slate-100 border px-2 py-1 text-xs">${esc(x.name)}</span>`).join('')}</div></section>`;
           }).join('');
-          const details = rs.map(it=>{const d=it.safetyData||{};const complete=verified(d);return `<tr class="border-b"><td class="p-2 font-semibold">${esc(it.name)}</td><td class="p-2">${esc(classLabels[d.transportClass||'ND']||'Clase sin catalogar')}</td><td class="p-2">${esc(d.composition||'No capturada')}</td><td class="p-2">${esc(d.storage||'Sin datos de FDS')}</td><td class="p-2">${esc(d.incompatibilities||'Sin datos de FDS')}</td><td class="p-2 font-bold ${complete?'text-emerald-700':'text-amber-700'}">${complete?'FDS revisada':'Pendiente'}</td></tr>`}).join('');
-          const pending=rs.reduce((n,a,i)=>n+rs.slice(i+1).filter(b=>relation(a,b)==='pending').length,0);
-          const legend=`<div class="flex flex-wrap gap-2 text-xs"><span class="rounded px-2 py-1 bg-green-600 text-white font-bold">✓ Compatible confirmado</span><span class="rounded px-2 py-1 bg-red-600 text-white font-bold">✕ Incompatible</span><span class="rounded px-2 py-1 bg-yellow-300 text-amber-950 font-bold">? Revisión pendiente</span></div>`;
-          Swal.fire({title:'Matriz de compatibilidad química',width:'98%',confirmButtonText:'Cerrar',html:`<div class="text-left space-y-3"><div class="p-3 rounded-lg bg-sky-50 border border-sky-200 text-sm"><b>Clasificación por FDS · Sección 14:</b> los reactivos se agrupan por clase/división de peligro para transporte y se muestran individualmente en una matriz triangular, con pictogramas SGA como referencia visual. La clase de transporte no equivale al pictograma SGA ni demuestra por sí sola compatibilidad entre sustancias.</div><div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm"><b>${pending} cruces pendientes.</b> El amarillo es un estado de trabajo, no una autorización de almacenamiento. Para resolverlo, revisa la composición de la sección 3 y las incompatibilidades/posibilidad de reacciones peligrosas de la sección 10 de ambas FDS. La matriz definitiva de almacenamiento debe quedar únicamente en verde o rojo.</div>${legend}<h3 class="font-bold">Grupos detectados en el inventario</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${groupSummary || '<p>No hay reactivos registrados.</p>'}</div><h3 class="font-bold">Matriz individual triangular · productos en orden inverso en el eje horizontal</h3><div class="grid grid-cols-1 sm:grid-cols-3 gap-2"><label class="text-xs font-bold">Clase de transporte<select id="chem-filter-class" class="swal2-select !m-0 !w-full"><option value="">Todas las clases</option>${order.filter(k=>rs.some(x=>String(x.safetyData?.transportClass||'ND')===k)).map(k=>`<option value="${esc(k)}">${esc(classLabels[k]||k)}</option>`).join('')}</select></label><label class="text-xs font-bold">Ubicación<select id="chem-filter-loc" class="swal2-select !m-0 !w-full"><option value="">Todas las ubicaciones</option>${[...new Set(rs.map(x=>String(x.loc||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label><label class="text-xs font-bold">Gabinete / repisa<select id="chem-filter-shelf" class="swal2-select !m-0 !w-full"><option value="">Todos los grupos / repisas</option>${[...new Set(rs.map(x=>String(x.shelf||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label></div><div class="flex flex-wrap gap-2"><button type="button" id="chem-print" class="rounded bg-slate-700 text-white px-3 py-2 text-xs font-bold">Imprimir matriz</button><button type="button" id="chem-export" class="rounded bg-emerald-700 text-white px-3 py-2 text-xs font-bold">Exportar CSV (Excel)</button><button type="button" id="chem-reset" class="rounded border px-3 py-2 text-xs font-bold">Quitar filtros</button></div><div class="overflow-auto max-h-[55vh] border rounded-lg"><table id="chem-matrix-table" class="text-xs border-collapse min-w-max"><thead class="sticky top-0 z-[2] bg-slate-100"><tr><th class="p-2 border sticky left-0 bg-slate-100 z-[3]">Reactivo</th>${colHead}</tr></thead><tbody>${rowHtml}</tbody></table></div><h3 class="font-bold pt-2">Datos de clasificación y almacenamiento</h3><div class="overflow-auto max-h-[30vh]"><table class="w-full text-xs min-w-[950px]"><thead class="sticky top-0 bg-slate-100"><tr><th class="p-2">Reactivo</th><th class="p-2">Clase de transporte · FDS 14</th><th class="p-2">Composición · FDS 3</th><th class="p-2">Almacenamiento · FDS 7</th><th class="p-2">Incompatibilidades · FDS 10</th><th class="p-2">Estado FDS</th></tr></thead><tbody>${details}</tbody></table></div><p class="text-xs text-slate-500">La matriz se recalcula al abrirla a partir de las fichas guardadas. Los cruces verdes requieren confirmación mutua documentada; los rojos aparecen si cualquiera de las FDS registra incompatibilidad. No se infieren compatibilidades por compartir clase, pictograma o familia química.</p></div>`,didOpen:()=>{
+          const details = rs.map(it=>{const d=it.safetyData||{};const complete=verified(d);return `<tr class="border-b"><td class="p-2 font-semibold">${esc(it.name)}</td><td class="p-2">${esc(classLabels[d.transportClass||'ND']||'Clase sin catalogar')}</td><td class="p-2">${esc(d.composition||'No capturada')}</td><td class="p-2">${esc(d.storage||'Sin datos de FDS')}</td><td class="p-2">${esc(d.incompatibilities||'Sin datos de FDS')}</td><td class="p-2 font-bold ${complete?'text-emerald-700':'text-amber-700'}">${complete?'Ficha revisada':'Pendiente / incompleta'}</td></tr>`}).join('');
+          const counts={compatible:0,incompatible:0,precaution:0,pending:0};
+          rs.forEach((a,i)=>rs.slice(i+1).forEach(b=>counts[relation(a,b).status]++));
+          const total=Object.values(counts).reduce((x,y)=>x+y,0);
+          const legend=`<div class="flex flex-wrap gap-2 text-xs"><span class="rounded px-2 py-1 bg-green-600 text-white font-bold">✓ Compatible · ${counts.compatible}</span><span class="rounded px-2 py-1 bg-red-600 text-white font-bold">✕ Incompatible · ${counts.incompatible}</span><span class="rounded px-2 py-1 bg-yellow-300 text-amber-950 font-bold">! Precaución · ${counts.precaution}</span><span class="rounded px-2 py-1 bg-slate-200 text-slate-700 font-bold">? Pendiente revisión · ${counts.pending}</span></div>`;
+          Swal.fire({title:'Matriz de compatibilidad química · SGA / NOM-018-STPS-2015',width:'98%',confirmButtonText:'Cerrar',html:`<div class="text-left space-y-3"><div class="p-3 rounded-lg bg-sky-50 border border-sky-200 text-sm"><b>Criterios de cálculo:</b> los riesgos y grupos históricos se excluyen. Una incompatibilidad declarada en cualquiera de las fichas prevalece. El verde exige confirmación mutua. La clase de transporte, por sí sola, nunca demuestra compatibilidad.</div><div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm"><b>${total} cruces evaluados.</b> Amarillo significa segregación física preventiva; gris significa que falta validar una o ambas fichas. Ningún color sustituye la revisión de las FDS vigentes, concentraciones y condiciones reales de almacenamiento.</div>${legend}<h3 class="font-bold">Grupos de transporte · referencia de organización</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${groupSummary || '<p>No hay reactivos registrados.</p>'}</div><h3 class="font-bold">Matriz cruzada de almacenamiento</h3><div class="grid grid-cols-1 sm:grid-cols-3 gap-2"><label class="text-xs font-bold">Clase de transporte<select id="chem-filter-class" class="swal2-select !m-0 !w-full"><option value="">Todas las clases</option>${order.filter(k=>rs.some(x=>String(x.safetyData?.transportClass||'ND')===k)).map(k=>`<option value="${esc(k)}">${esc(classLabels[k]||k)}</option>`).join('')}</select></label><label class="text-xs font-bold">Ubicación<select id="chem-filter-loc" class="swal2-select !m-0 !w-full"><option value="">Todas las ubicaciones</option>${[...new Set(rs.map(x=>String(x.loc||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label><label class="text-xs font-bold">Gabinete / repisa<select id="chem-filter-shelf" class="swal2-select !m-0 !w-full"><option value="">Todos los grupos / repisas</option>${[...new Set(rs.map(x=>String(x.shelf||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></label></div><div class="flex flex-wrap gap-2"><button type="button" id="chem-print" class="rounded bg-slate-700 text-white px-3 py-2 text-xs font-bold">Imprimir matriz</button><button type="button" id="chem-export" class="rounded bg-emerald-700 text-white px-3 py-2 text-xs font-bold">Exportar CSV (Excel)</button><button type="button" id="chem-reset" class="rounded border px-3 py-2 text-xs font-bold">Quitar filtros</button></div><div class="overflow-auto max-h-[55vh] border rounded-lg"><table id="chem-matrix-table" class="text-xs border-collapse min-w-max"><thead class="sticky top-0 z-[2] bg-slate-100"><tr><th class="p-2 border sticky left-0 bg-slate-100 z-[3]">Reactivo</th>${colHead}</tr></thead><tbody>${rowHtml}</tbody></table></div><h3 class="font-bold pt-2">Datos de clasificación y almacenamiento</h3><div class="overflow-auto max-h-[30vh]"><table class="w-full text-xs min-w-[950px]"><thead class="sticky top-0 bg-slate-100"><tr><th class="p-2">Reactivo</th><th class="p-2">Clase transporte · FDS 14</th><th class="p-2">Composición · FDS 3</th><th class="p-2">Almacenamiento · FDS 7</th><th class="p-2">Incompatibilidades · FDS 10</th><th class="p-2">Estado FDS</th></tr></thead><tbody>${details}</tbody></table></div><p class="text-xs text-slate-500">La matriz se recalcula al abrirla con los datos SGA guardados. Se ignoran por completo los riesgos históricos y grupos históricos. Los casos no demostrados como compatibles se mantienen en precaución o pendientes; no se autoriza almacenamiento por inferencia.</p></div>`,didOpen:()=>{
             const byId=id=>document.getElementById(id);
             const applyFilters=()=>{
               const c=byId('chem-filter-class').value, l=byId('chem-filter-loc').value, sh=byId('chem-filter-shelf').value;
@@ -7485,8 +7554,8 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
             };
             ['chem-filter-class','chem-filter-loc','chem-filter-shelf'].forEach(id=>byId(id)?.addEventListener('change',applyFilters));
             byId('chem-reset')?.addEventListener('click',()=>{['chem-filter-class','chem-filter-loc','chem-filter-shelf'].forEach(id=>byId(id).value='');applyFilters();});
-            byId('chem-print')?.addEventListener('click',()=>{const w=window.open('','_blank');if(!w){Swal.showValidationMessage('Permite las ventanas emergentes para imprimir.');return;}w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Matriz de compatibilidad química · Lancaster</title><style>body{font:10px Arial;padding:12px}h1{font-size:16px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #777;padding:4px;text-align:center}th:first-child{text-align:left}img{width:20px;height:20px;object-fit:contain}@page{size:landscape;margin:10mm}</style></head><body><h1>Matriz de compatibilidad química · La Escuela de Lancaster</h1>${byId('chem-matrix-table').outerHTML}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();});
-            byId('chem-export')?.addEventListener('click',()=>{const lines=[['Reactivo','Clase transporte FDS 14','Ubicación','Gabinete/repisa','Cruce','Estado']];rs.forEach((a,i)=>rs.slice(i+1).forEach(b=>lines.push([a.name,classLabels[a.safetyData?.transportClass||'ND'],a.loc||'',a.shelf||'',b.name,relation(a,b)])));const csv='\uFEFF'+lines.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='Matriz_compatibilidad_Lancaster.csv';a.click();URL.revokeObjectURL(url);});
+            byId('chem-print')?.addEventListener('click',()=>{const w=window.open('','_blank');if(!w){Swal.showValidationMessage('Permite las ventanas emergentes para imprimir.');return;}w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Matriz SGA · Lancaster</title><style>body{font:10px Arial;padding:12px}h1{font-size:16px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #777;padding:4px;text-align:center}th:first-child{text-align:left}img{width:20px;height:20px;object-fit:contain}@page{size:landscape;margin:10mm}</style></head><body><h1>Matriz de compatibilidad SGA · La Escuela de Lancaster</h1>${byId('chem-matrix-table').outerHTML}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();});
+            byId('chem-export')?.addEventListener('click',()=>{const lines=[['Reactivo 1','Reactivo 2','Resultado','Color','Regla aplicada','Justificación','Clase transporte 1','Clase transporte 2','Ubicación 1','Ubicación 2']];rs.forEach((a,i)=>rs.slice(i+1).forEach(b=>{const r=relation(a,b);lines.push([a.name,b.name,({compatible:'COMPATIBLE',incompatible:'INCOMPATIBLE',precaution:'PRECAUCION',pending:'PENDIENTE_REVISION'})[r.status]||r.status,r.color,r.rule,r.reason,a.safetyData?.transportClass||'ND',b.safetyData?.transportClass||'ND',a.loc||'',b.loc||'']);}));const csv='\uFEFF'+lines.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='Matriz_compatibilidad_SGA_NOM018_Lancaster.csv';a.click();URL.revokeObjectURL(url);});
           }});
         },
 
@@ -7524,26 +7593,14 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
               <label class="text-sm font-bold sm:col-span-2">Composición / componentes · FDS sección 3<textarea id="sg-composition" class="swal2-textarea !m-0 !w-full" placeholder="Componentes, CAS y concentraciones declaradas en la FDS">${esc(z.composition)}</textarea></label>
               <div class="sm:col-span-2 rounded-lg border border-sky-200 bg-sky-50 p-3"><label class="block text-sm font-bold text-sky-950">Adjuntar FDS original (PDF, máximo 2 MB)<input id="sg-file" type="file" accept="application/pdf,.pdf" class="block w-full mt-2 text-sm"></label><p class="text-xs text-sky-800 mt-1">${z.sdsAttachment?.fileName ? 'Archivo actual: '+esc(z.sdsAttachment.fileName)+' · Selecciona otro PDF para reemplazarlo.' : 'Puedes guardar la ficha sin adjuntar el PDF, pero quedará indicada como FDS referenciada.'}</p><label class="mt-2 flex items-start gap-2 text-sm"><input id="sg-review" type="checkbox" class="mt-1" ${z.reviewConfirmed ? 'checked' : ''}><span>Confirmo que revisé la FDS y que la clasificación capturada corresponde al producto, concentración y presentación de este registro.</span></label></div>
               <label class="text-sm font-bold sm:col-span-2">Condiciones especiales / incompatibilidades indicadas por FDS<textarea id="sg-incompat" class="swal2-textarea !m-0 !w-full">${esc(z.incompatibilities)}</textarea></label>
-              <div class="sm:col-span-2 rounded-lg border border-rose-200 bg-rose-50 p-3"><div class="font-bold text-sm text-rose-900">Reactivos incompatibles (según FDS)</div><p class="text-xs text-rose-800 mb-2">Selecciona únicamente los reactivos que la FDS indique expresamente que no deben almacenarse juntos. La selección en cualquiera de las fichas marcará el cruce como incompatible.</p><input id="sg-incompatible-search" type="search" placeholder="Buscar reactivo…" class="w-full rounded-lg border border-rose-300 p-2 text-sm mb-2"><div id="sg-incompatible-list" class="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-48 overflow-y-auto rounded border border-rose-200 bg-white p-2">${(this.inventory||[]).filter(x=>x&&x.cat==='Reactivos'&&String(x.id)!==String(item.id)).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'es')).map(x=>`<label class="sg-incompatible-option flex items-center gap-2 rounded p-2 text-sm hover:bg-rose-50" data-name="${esc(String(x.name).toLocaleLowerCase('es'))}"><input type="checkbox" class="sg-incompatible-check shrink-0" value="${esc(String(x.id))}" ${(Array.isArray(z.incompatibleWith)&&z.incompatibleWith.map(String).includes(String(x.id)))?'checked':''}><span>${esc(x.name)}</span></label>`).join('') || '<p class="text-xs text-slate-500">No hay otros reactivos registrados.</p>'}</div></div>
-              <div class="sm:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3"><div class="font-bold text-sm text-emerald-900">Compatibilidad confirmada (según FDS)</div><p class="text-xs text-emerald-800 mb-2">Selecciona solo reactivos cuya compatibilidad de almacenamiento esté confirmada expresamente por la documentación técnica. Para aparecer como compatible, ambas fichas deben confirmarlo y ninguna debe declarar incompatibilidad.</p><input id="sg-compatible-search" type="search" placeholder="Buscar reactivo…" class="w-full rounded-lg border border-emerald-300 p-2 text-sm mb-2"><div id="sg-compatible-list" class="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-48 overflow-y-auto rounded border border-emerald-200 bg-white p-2">${(this.inventory||[]).filter(x=>x&&x.cat==='Reactivos'&&String(x.id)!==String(item.id)).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'es')).map(x=>`<label class="sg-compatible-option flex items-center gap-2 rounded p-2 text-sm hover:bg-emerald-50" data-name="${esc(String(x.name).toLocaleLowerCase('es'))}"><input type="checkbox" class="sg-compatible-check shrink-0" value="${esc(String(x.id))}" ${(Array.isArray(z.compatibleWith)&&z.compatibleWith.map(String).includes(String(x.id)))?'checked':''}><span>${esc(x.name)}</span></label>`).join('') || '<p class="text-xs text-slate-500">No hay otros reactivos registrados.</p>'}</div></div>
+              <div class="sm:col-span-2 rounded-lg border border-rose-200 bg-rose-50 p-3"><div class="font-bold text-sm text-rose-900">Reactivos incompatibles (según FDS)</div><p class="text-xs text-rose-800 mb-2">Selecciona únicamente los reactivos que la FDS indique expresamente que no deben almacenarse juntos. La selección en cualquiera de las fichas marcará el cruce como incompatible.</p><select id="sg-incompatible-with" multiple size="5" class="w-full rounded-lg border border-rose-300 p-2 text-sm">${(this.inventory||[]).filter(x=>x&&x.cat==='Reactivos'&&String(x.id)!==String(item.id)).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'es')).map(x=>`<option value="${esc(String(x.id))}" ${(Array.isArray(z.incompatibleWith)&&z.incompatibleWith.map(String).includes(String(x.id)))?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+              <div class="sm:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3"><div class="font-bold text-sm text-emerald-900">Compatibilidad confirmada (según FDS)</div><p class="text-xs text-emerald-800 mb-2">Selecciona solo reactivos cuya compatibilidad de almacenamiento esté confirmada expresamente por la documentación técnica. Para aparecer como compatible, ambas fichas deben confirmarlo y ninguna debe declarar incompatibilidad.</p><select id="sg-compatible-with" multiple size="5" class="w-full rounded-lg border border-emerald-300 p-2 text-sm">${(this.inventory||[]).filter(x=>x&&x.cat==='Reactivos'&&String(x.id)!==String(item.id)).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'es')).map(x=>`<option value="${esc(String(x.id))}" ${(Array.isArray(z.compatibleWith)&&z.compatibleWith.map(String).includes(String(x.id)))?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
               <label class="text-sm font-bold sm:col-span-2">Almacenamiento indicado por FDS<textarea id="sg-storage" class="swal2-textarea !m-0 !w-full">${esc(z.storage)}</textarea></label><label class="text-sm font-bold">Grupo de compatibilidad validado<input id="sg-compat-group" class="swal2-input !m-0 !w-full" value="${esc(z.compatibilityGroup)}" placeholder="Solo según FDS/matriz validada"></label><label class="text-sm font-bold">Contacto de emergencia<input id="sg-emergency" class="swal2-input !m-0 !w-full" value="${esc(z.emergencyContact)}"></label>
               <label class="text-sm font-bold sm:col-span-2">Observaciones de validación<textarea id="sg-notes" class="swal2-textarea !m-0 !w-full">${esc(z.validationNotes)}</textarea></label></div>`,
             didOpen: () => {
               const checks=[...document.querySelectorAll('.sg-ghs-check')];
               const updateCount=()=>{document.getElementById('sg-pict-count').textContent=checks.filter(x=>x.checked).length;};
               checks.forEach(x=>x.addEventListener('change',updateCount)); updateCount();
-              const bindReagentSearch=(inputId, optionClass)=>{
-                const input=document.getElementById(inputId);
-                if(!input) return;
-                input.addEventListener('input',()=>{
-                  const q=input.value.trim().toLocaleLowerCase('es');
-                  document.querySelectorAll('.'+optionClass).forEach(label=>{
-                    label.hidden=!!q && !String(label.dataset.name||'').includes(q);
-                  });
-                });
-              };
-              bindReagentSearch('sg-incompatible-search','sg-incompatible-option');
-              bindReagentSearch('sg-compatible-search','sg-compatible-option');
             },
             preConfirm: async () => {
               const file = document.getElementById('sg-file').files?.[0];
@@ -7554,8 +7611,8 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
                 try { const dataUrl = await new Promise((resolve,reject)=>{ const reader=new FileReader(); reader.onload=()=>resolve(reader.result); reader.onerror=()=>reject(new Error('No se pudo leer el PDF')); reader.readAsDataURL(file); }); sdsAttachment={fileName:file.name,mimeType:'application/pdf',size:file.size,dataUrl,attachedAt:new Date().toISOString()}; }
                 catch(e) { Swal.showValidationMessage('No se pudo leer el PDF seleccionado.'); return false; }
               }
-              const incompatibleWith=[...document.querySelectorAll('.sg-incompatible-check:checked')].map(o=>o.value);
-              const compatibleWith=[...document.querySelectorAll('.sg-compatible-check:checked')].map(o=>o.value);
+              const incompatibleWith=[...document.getElementById('sg-incompatible-with').selectedOptions].map(o=>o.value);
+              const compatibleWith=[...document.getElementById('sg-compatible-with').selectedOptions].map(o=>o.value);
               if (incompatibleWith.some(id=>compatibleWith.includes(id))) { Swal.showValidationMessage('Un mismo reactivo no puede marcarse como compatible e incompatible. Revisa la FDS y corrige la selección.'); return false; }
               const pictograms=[...document.querySelectorAll('.sg-ghs-check:checked')].map(x=>x.value).join(', ');
               return { organic:document.getElementById('sg-org').value.trim(), formula:document.getElementById('sg-formula').value.trim(), cas:document.getElementById('sg-cas').value.trim(), historicalGroup:document.getElementById('sg-group').value.trim(), riskA:document.getElementById('sg-a').value.trim(), riskB:document.getElementById('sg-b').value.trim(), riskC:document.getElementById('sg-c').value.trim(), riskD:document.getElementById('sg-d').value.trim(), concentration:document.getElementById('sg-conc').value.trim(), physicalState:document.getElementById('sg-state').value.trim(), productType:document.getElementById('sg-product-type').value, preparedByDate:document.getElementById('sg-prepared').value.trim(), compatibilityGroup:document.getElementById('sg-compat-group').value.trim(), emergencyContact:document.getElementById('sg-emergency').value.trim(), signal:document.getElementById('sg-signal').value, pictograms, hStatements:document.getElementById('sg-h').value.trim(), pStatements:document.getElementById('sg-p').value.trim(), sdsSource:document.getElementById('sg-source').value.trim(), sdsDate:document.getElementById('sg-date').value, transportClass:document.getElementById('sg-transport-class').value, composition:document.getElementById('sg-composition').value.trim(), incompatibilities:document.getElementById('sg-incompat').value.trim(), incompatibleWith, compatibleWith, storage:document.getElementById('sg-storage').value.trim(), validationNotes:document.getElementById('sg-notes').value.trim(), sdsAttachment, reviewConfirmed:document.getElementById('sg-review').checked };
