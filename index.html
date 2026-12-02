@@ -1759,9 +1759,10 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
             <div class="mt-2 text-sm text-amber-950 bg-white/80 rounded-lg p-2 border border-amber-200"><b>Crear o editar una ficha:</b> selecciona el reactivo desde el botón directo; ya no necesitas desplegar la tabla. También puedes abrirla desde cada registro.</div><div class="flex flex-wrap gap-2"><button type="button" x-show="canManageInventory" @click.stop.prevent="openReagentSafetyPicker()" class="rounded-lg bg-amber-700 hover:bg-amber-900 text-white px-4 py-2 text-sm font-black shadow-sm"><i class="ph ph-shield-plus"></i> Crear / completar ficha SGA</button><button type="button" @click="openChemicalSafetyMatrix()" class="rounded-lg bg-amber-800 hover:bg-amber-900 text-white px-3 py-2 text-sm font-bold"><i class="ph ph-table"></i> Matriz de compatibilidad</button><button @click="showChemicalSafetyStatus()" class="rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-bold text-amber-900">Estado de fichas SGA</button></div>
           </div>
           <div x-show="invCat === 'Reactivos' || invCat === 'ALL'" class="rounded-xl border border-amber-200 bg-white p-3 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2"><div><h3 class="font-black text-slate-900">Grupos de clasificación del inventario</h3><p class="text-xs text-slate-600">Cada reactivo se organiza según la lista original proporcionada. La clasificación puede corregirse manualmente; la ubicación física se conserva por separado.</p></div><span class="text-xs font-bold text-amber-800" x-text="reagentCabinetGroups.reduce((n,g)=>n+g.items.length,0) + ' reactivos' "></span></div>
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"><template x-for="g in reagentCabinetGroups" :key="g.name"><button type="button" @click="reagentCabinetFilter = reagentCabinetFilter === g.name ? 'Todas' : g.name" class="rounded-lg border p-2 text-left transition" :class="reagentCabinetFilter === g.name ? 'border-amber-600 bg-amber-100' : 'border-slate-200 bg-slate-50 hover:bg-amber-50'"><span class="block text-xs font-bold text-slate-700" x-text="g.name"></span><span class="block text-lg font-black text-slate-900" x-text="g.items.length"></span></button></template></div>
-            <p class="text-xs text-slate-500">Los registros nuevos sin grupo permanecen en “Sin asignar” hasta que se clasifiquen.</p>
+            <div class="flex flex-wrap items-center gap-2 text-xs font-bold"><span class="text-slate-600 mr-1">Clave de colores:</span><span class="rounded-md border px-2 py-1" style="background:#279447;color:white;border-color:#166534">Verde · Oxidantes</span><span class="rounded-md border px-2 py-1" style="background:#e58a28;color:#172033;border-color:#9a4d0b">Naranja · Reductores</span><span class="rounded-md border px-2 py-1" style="background:#2878c8;color:white;border-color:#1e40af">Azul · Altamente tóxicos</span><span class="rounded-md border px-2 py-1" style="background:#d93636;color:white;border-color:#991b1b">Rojo · Inflamables</span><span class="rounded-md border px-2 py-1" style="background:#e6c52e;color:#172033;border-color:#927b12">Amarillo · Indicadores biológicos</span><span class="rounded-md border px-2 py-1" style="background:#e58ab5;color:#172033;border-color:#9d4772">Rosa · Agentes biológicos</span><span class="rounded-md border px-2 py-1" style="background:#fff;color:#172033;border:2px solid #334155">Blanco · Ácidos</span></div>
+            <div class="flex flex-wrap items-center justify-between gap-2"><div><h3 class="font-black text-slate-900">Clasificación de los reactivos</h3><p class="text-xs text-slate-600">Estos botones solo filtran los registros reales del inventario. No crean números ni consecutivos. La ubicación física y el número original se muestran en cada fila.</p></div><span class="text-xs font-bold text-amber-800" x-text="reagentCabinetGroups.reduce((n,g)=>n+g.items.length,0) + ' registros clasificados o pendientes' "></span></div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"><template x-for="g in reagentCabinetGroups" :key="g.name"><button type="button" @click="reagentCabinetFilter = reagentCabinetFilter === g.name ? 'Todas' : g.name" class="rounded-lg border-2 p-3 text-left transition shadow-sm hover:brightness-95" :class="reagentCabinetFilter === g.name ? 'ring-4 ring-offset-1 ring-slate-500 scale-[1.02]' : 'hover:shadow-md'" :style="{backgroundColor: reagentStorageColor(g.name), borderColor: reagentStorageBorder(g.name).includes('2px') ? '#334155' : 'rgba(15,23,42,.35)', color: reagentStorageTextColor(g.name)}"><span class="block text-sm font-extrabold leading-snug" x-text="g.name"></span><span class="block text-2xl font-black mt-1 tabular-nums" x-text="g.items.length"></span><span class="block text-xs font-semibold opacity-90">reactivos</span></button></template></div>
+            <p class="text-xs text-slate-600">Selecciona un grupo para filtrar la tabla de abajo. Para corregir la clasificación, usa <b>Editar</b> en el registro correspondiente; el campo de ubicación no se modifica.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
               <button x-show="canManageInventory" @click="editInventoryItem(null)" class="inline-flex items-center gap-2 bg-brand-600 hover:bg-brand-700 text-white font-black px-4 py-2 rounded-lg"><i class="ph ph-plus-circle text-xl"></i> Nuevo artículo</button>
@@ -1779,7 +1780,40 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
               </table>
             </div>
           </div>
-          <div class="overflow-x-auto" x-show="!['Biología','Física'].includes(invCat)">
+          <!-- VISTA FUNCIONAL DE REACTIVOS: una fila por registro, ordenada por número de inventario -->
+          <section x-show="invCat === 'Reactivos'" class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div><h3 class="font-black text-slate-900">Inventario de reactivos</h3><p class="text-xs text-slate-600">Listado completo ordenado por número de inventario. El color identifica el grupo de almacenamiento.</p></div>
+              <span class="text-sm font-bold text-slate-700" x-text="filteredInventoryAll.length + ' reactivos' "></span>
+            </div>
+            <div class="overflow-x-auto max-h-[72vh]">
+              <table class="w-full text-left text-sm min-w-[1050px]">
+                <thead class="sticky top-0 z-10 bg-slate-100 text-slate-700 uppercase text-xs"><tr><th class="p-3 w-36">N.º inventario</th><th class="p-3">Reactivo</th><th class="p-3 w-48">Grupo / color</th><th class="p-3">Ubicación</th><th class="p-3">Existencias</th><th class="p-3">Mínimo</th><th class="p-3 text-right" x-show="canManageInventory">Acciones</th></tr></thead>
+                <tbody class="divide-y divide-slate-200">
+                  <template x-for="it in filteredInventoryAll" :key="it.id">
+                    <tr class="hover:bg-slate-50 align-top">
+                      <td class="p-3"><span class="inline-flex min-w-20 justify-center rounded-md border-2 px-2.5 py-2 font-black text-sm tabular-nums" :style="{backgroundColor: reagentStorageColor(it.storageGroup), borderColor: reagentStorageBorder(it.storageGroup).includes('2px') ? '#334155' : 'rgba(15,23,42,.35)', color: reagentStorageTextColor(it.storageGroup)}" x-text="reagentInventoryNumber(it) || 'SIN NÚMERO'"></span></td>
+                      <td class="p-3"><div class="font-bold text-slate-900" x-text="it.name || it.label || 'Reactivo sin nombre'"></div><div class="text-xs text-slate-600 mt-1" x-text="[it.desc, reagFormula(it)].filter(Boolean).join(' · ') || 'Sin descripción registrada'"></div><div x-show="reagWarn(it)" class="text-xs text-amber-700 font-bold mt-1" x-text="'⚠ ' + reagWarn(it)"></div></td>
+                      <td class="p-3"><span class="inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 font-bold text-xs" :style="{backgroundColor: reagentStorageColor(it.storageGroup), border: reagentStorageBorder(it.storageGroup), color: reagentStorageTextColor(it.storageGroup)}"><span class="inline-block w-3 h-3 rounded-full border border-slate-700/40" :style="{backgroundColor: reagentStorageColor(it.storageGroup)}"></span><span x-text="it.storageGroup || 'Sin clasificar'"></span></span></td>
+                      <td class="p-3 text-sm text-slate-700" x-text="it.loc || 'No indicada'"></td>
+                      <td class="p-3"><span class="font-bold tabular-nums" :class="isLowStock(it) ? 'text-rose-700' : 'text-emerald-700'" x-text="(it.stock ?? '—') + ' ' + unitOf(it)"></span></td>
+                      <td class="p-3 text-slate-600" x-text="it.min || '—'"></td>
+                      <td class="p-3 text-right" x-show="canManageInventory"><div class="flex flex-wrap justify-end gap-1.5">
+                        <button @click="adjustStock(it)" title="Registrar compra, ingreso o salida" class="rounded-md bg-emerald-50 text-emerald-800 px-2 py-1.5 text-xs font-bold">Existencias</button>
+                        <button @click="editInventoryItem(it)" class="rounded-md bg-brand-700 text-white px-2 py-1.5 text-xs font-bold">Editar</button>
+                        <button type="button" @click.stop.prevent="editReagentSafety(it)" class="rounded-md bg-amber-100 text-amber-950 border border-amber-300 px-2 py-1.5 text-xs font-bold">Ficha SGA</button>
+                        <button x-show="it.safetyData?.sdsAttachment?.dataUrl" @click="openReagentSDS(it)" class="rounded-md bg-sky-50 text-sky-800 px-2 py-1.5 text-xs font-bold">Ver FDS</button>
+                        <button x-show="it.safetyData" @click="printReagentSafetyLabel(it)" class="rounded-md bg-violet-50 text-violet-800 px-2 py-1.5 text-xs font-bold">Etiqueta</button>
+                        <button @click="deleteInventoryItem(it)" class="rounded-md bg-rose-50 text-rose-700 px-2 py-1.5 text-xs font-bold">Eliminar</button>
+                      </div></td>
+                    </tr>
+                  </template>
+                  <tr x-show="filteredInventoryAll.length === 0"><td colspan="7" class="p-8 text-center text-slate-500 font-semibold">No hay reactivos que coincidan con la búsqueda o los filtros.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <div class="overflow-x-auto" x-show="!['Biología','Física','Reactivos'].includes(invCat)">
             <table class="w-full text-left">
               <thead><tr class="bg-slate-100 text-base font-bold text-slate-700 uppercase tracking-wider"><th class="p-4">Artículo</th><th class="p-4">Categoría / Tipo</th><th class="p-4">Masa molar</th><th class="p-4">Disponible</th><th class="p-4">Mínimo</th><th class="p-4 text-right" x-show="canManageInventory">Acciones</th></tr></thead>
               <tbody class="divide-y divide-slate-200 text-base">
@@ -1803,7 +1837,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                     <template x-if="expandedInventoryGroups[g.key]">
                       <template x-for="it in g.variants" :key="it.id">
                         <tr class="bg-white">
-                          <td class="p-3 pl-10"><div class="font-semibold text-slate-800 text-sm" x-text="it.name + (it.desc ? ' — ' + it.desc : '')"></div><div class="text-xs text-slate-500" x-text="'Grupo: ' + (it.storageGroup || 'Sin asignar') + ' · Ubicación: ' + (it.loc || 'No indicada') + ' · Registro: ' + it.id"></div><div x-show="reagWarn(it)" class="text-xs text-amber-700 font-bold" x-text="'⚠ ' + reagWarn(it)"></div></td>
+                          <td class="p-3 pl-10"><div class="font-semibold text-slate-800 text-sm" x-text="it.name + (it.desc ? ' — ' + it.desc : '')"></div><div class="flex flex-wrap items-center gap-2 text-xs text-slate-600"><span class="inline-block w-5 h-5 rounded-md border-2 shrink-0" :style="{backgroundColor: reagentStorageColor(it.storageGroup), border: reagentStorageBorder(it.storageGroup)}" :title="it.storageGroup || 'Sin asignar'"></span><b class="inline-flex items-center rounded-md bg-slate-900 text-white px-2 py-1" x-text="'N.º de inventario: ' + reagentNumberLabel(it)"></b><span class="inline-flex items-center rounded-md px-2 py-1 border font-bold" :style="{backgroundColor: reagentStorageColor(it.storageGroup), border: reagentStorageBorder(it.storageGroup), color: reagentStorageTextColor(it.storageGroup)}" x-text="it.storageGroup || 'Sin asignar'"></span><span x-text="'· Ubicación: ' + (it.loc || 'No indicada') + ' · Registro: ' + it.id"></span></div><div x-show="reagWarn(it)" class="text-xs text-amber-700 font-bold" x-text="'⚠ ' + reagWarn(it)"></div></td>
                           <td class="p-3 text-xs text-slate-500" x-text="it.cat + ' · ' + (it.kind === 'consumible' ? 'Consumible' : 'Equipo')"></td>
                           <td class="p-3 text-sm"><div x-text="mmText(it)"></div><div class="text-xs text-slate-500" x-text="reagFormula(it)"></div></td>
                           <td class="p-3"><span class="font-bold text-sm" :class="isLowStock(it) ? 'text-rose-700' : 'text-emerald-700'" x-text="it.stock + ' ' + unitOf(it)"></span></td>
@@ -6981,16 +7015,23 @@ cfgApplyPreset(c, p) {
 
 esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); },
 
-        reagentCabinetCategories: ['Ácidos sólidos','Inflamables','Ácidos líquidos','Altamente tóxicos','Agentes reductores','Oxidantes','Agentes biológicos','Indicadores biológicos','Calibración y referencia'],
+        reagentCabinetCategories: ['Oxidantes','Agentes reductores','Altamente tóxicos','Inflamables','Indicadores biológicos','Agentes biológicos','Ácidos sólidos','Ácidos líquidos','Calibración y referencia'],
         reagentCabinetFilter: 'Todas',
+        reagentInventoryNumber(it) { return String(it?.inventoryNo ?? it?.numeroInventario ?? it?.noInventario ?? '').trim(); },
+        reagentNumberLabel(it) { const inv=this.reagentInventoryNumber(it); if(inv) return inv; const n=it?.reagentNumber ?? it?.numeroGrupo ?? it?.consecutiveNumber; const code=it?.reagentCode || String(it?.storageGroup||'').toUpperCase(); if(n!==undefined && n!==null && String(n).trim()!=='') return `${code ? code+' · ' : ''}${String(n).trim()}`; return String(it?.id ?? 'Sin número'); },
+        compareReagentInventoryNo(a, b) { const av=this.reagentInventoryNumber(a), bv=this.reagentInventoryNumber(b); if(av && bv) return new Intl.Collator('es', { numeric: true, sensitivity: 'base' }).compare(av,bv); if(av) return -1; if(bv) return 1; const ac=String(a?.reagentCode || a?.storageGroup || ''), bc=String(b?.reagentCode || b?.storageGroup || ''); const cg=new Intl.Collator('es',{numeric:true,sensitivity:'base'}).compare(ac,bc); if(cg) return cg; const an=Number(a?.reagentNumber), bn=Number(b?.reagentNumber); if(Number.isFinite(an)&&Number.isFinite(bn)&&an!==bn) return an-bn; return new Intl.Collator('es',{numeric:true,sensitivity:'base'}).compare(String(a?.id||''),String(b?.id||'')); },
+        reagentStorageColor(group) { const g = String(group || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim(); if (g.includes('oxidante')) return '#279447'; if (g.includes('reductor')) return '#e58a28'; if (g.includes('toxico')) return '#2878c8'; if (g.includes('inflamable')) return '#d93636'; if (g.includes('indicador biologico') || g.includes('indicadores biologicos')) return '#e6c52e'; if (g.includes('agente biologico') || g.includes('agentes biologicos')) return '#e58ab5'; if (g.includes('acido')) return '#ffffff'; if (g.includes('calibracion') || g.includes('referencia')) return '#8b5cf6'; return '#cbd5e1'; },
+        reagentStorageBorder(group) { const g=String(group||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return g.includes('acido') ? '2px solid #334155' : '1px solid rgba(15,23,42,.28)'; },
+        reagentStorageTextColor(group) { const g=String(group||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim(); return (g.includes('oxidante')||g.includes('toxico')||g.includes('inflamable')||g.includes('agente biologico')||g.includes('agentes biologicos')) ? '#ffffff' : '#172033'; },
         get reagentCabinetGroups() {
           const items = (this.inventory || []).filter(i => i && i.cat === 'Reactivos');
-          return [...this.reagentCabinetCategories, 'Sin asignar'].map(name => ({ name, items: items.filter(i => (i.storageGroup || '') === (name === 'Sin asignar' ? '' : name)) })).filter(g => g.items.length || g.name === 'Sin asignar');
+          return [...this.reagentCabinetCategories, 'Sin asignar'].map(name => ({ name, items: items.filter(i => (i.storageGroup || '') === (name === 'Sin asignar' ? '' : name)).sort((a,b) => this.compareReagentInventoryNo(a,b)) })).filter(g => g.items.length || g.name === 'Sin asignar');
         },
 
         get filteredInventoryAll() {
           const q = this.invSearch.toLowerCase();
-          return this.inventory.filter(i => (this.invCat === 'ALL' || i.cat === this.invCat) && (!this.invLowOnly || this.isLowStock(i)) && (i.cat !== 'Reactivos' || this.reagentCabinetFilter === 'Todas' || (this.reagentCabinetFilter === 'Sin asignar' ? !i.storageGroup : i.storageGroup === this.reagentCabinetFilter)) && ((i.inventoryNo || '') + ' ' + (i.label || i.name || '') + ' ' + (i.desc || '') + ' ' + (i.loc || '') + ' ' + (i.shelf || '') + ' ' + (i.material || '') + ' ' + (i.func || '') + ' ' + (i.condition || '') + ' ' + (i.code || '') + ' ' + this.asciiF(this.reagFormula(i))).toLowerCase().includes(q));
+          const rows = this.inventory.filter(i => (this.invCat === 'ALL' || i.cat === this.invCat) && (!this.invLowOnly || this.isLowStock(i)) && (i.cat !== 'Reactivos' || this.reagentCabinetFilter === 'Todas' || (this.reagentCabinetFilter === 'Sin asignar' ? !i.storageGroup : i.storageGroup === this.reagentCabinetFilter)) && ((i.inventoryNo || '') + ' ' + (i.label || i.name || '') + ' ' + (i.desc || '') + ' ' + (i.loc || '') + ' ' + (i.shelf || '') + ' ' + (i.material || '') + ' ' + (i.func || '') + ' ' + (i.condition || '') + ' ' + (i.code || '') + ' ' + this.asciiF(this.reagFormula(i))).toLowerCase().includes(q));
+          return this.invCat === 'Reactivos' ? rows.sort((a,b) => this.compareReagentInventoryNo(a,b)) : rows;
         },
 
         get filteredInventory() { return this.filteredInventoryAll.slice(0, 150); },
@@ -7055,7 +7096,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
             (this.invCat === 'ALL' || g.variants.some(v => v.cat === this.invCat)) &&
             (!this.invLowOnly || g.variants.some(v => this.isLowStock(v))) &&
             (!q || g.variants.some(v => ((v.label || v.name) + ' ' + (v.desc || '') + ' ' + (v.loc || '') + ' ' + this.asciiF(this.reagFormula(v))).toLowerCase().includes(q)))
-          ).map(g => { g.low = g.variants.every(v => this.isLowStock(v)); return g; }).sort((a,b) => a.name.localeCompare(b.name, 'es'));
+          ).map(g => { g.low = g.variants.every(v => this.isLowStock(v)); g.variants.sort((a,b) => this.compareReagentInventoryNo(a,b)); g.firstInventoryNo = g.variants.length ? this.reagentInventoryNumber(g.variants[0]) : ''; return g; }).sort((a,b) => { if (this.invCat === 'Reactivos') return this.compareReagentInventoryNo({inventoryNo:a.firstInventoryNo},{inventoryNo:b.firstInventoryNo}); return a.name.localeCompare(b.name, 'es'); });
         },
 
         toggleInventoryGroup(key) { this.expandedInventoryGroups[key] = !this.expandedInventoryGroups[key]; },
