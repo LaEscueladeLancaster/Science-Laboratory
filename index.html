@@ -3758,6 +3758,7 @@ function appData() {
         bookings: [],
         // Evita que una acción de usuario escriba listas vacías si la carga de prácticas falló.
         _practiceDataLoaded: false,
+        _cloudFullSyncAvailable: false,
         _practiceDataLoadError: false,
         _practiceDataRecoveryPending: false,
 
@@ -4177,25 +4178,34 @@ function appData() {
               // No se considera que las fichas estén sincronizadas si la lectura falla.
               const sgaCloudReadOk = reads[6].status === 'fulfilled';
               this._sgaCloudAvailable = sgaCloudReadOk;
-              const secondaryReadNames = ['inventario', 'usuarios', 'biblioteca', 'horarios'];
-              const secondaryReadIndexes = [2, 3, 4, 5];
-              const secondaryReadProblems = secondaryReadIndexes.map((readIndex, i) => {
-                const result = reads[readIndex];
-                if (result.status !== 'fulfilled') {
-                  const reason = result.reason && result.reason.message ? result.reason.message : String(result.reason || 'error desconocido');
-                  return secondaryReadNames[i] + ': ' + reason;
-                }
-                const record = result.value || {};
-                const valid = i === 0 ? !!record.invDelta
-                  : i === 1 ? !!record.profiles
-                  : i === 2 ? Array.isArray(record.libraryBooks)
-                  : i === 3 ? !!record.scheduleFiles
-                  : !!record && typeof record === 'object';
-                return valid ? '' : secondaryReadNames[i] + ': el bin respondió, pero su estructura no contiene los campos esperados';
-              }).filter(Boolean);
-              if (secondaryReadProblems.length) {
-                throw new Error('No se pudieron validar los bins secundarios necesarios para cargar los datos. No se modificó ningún bin. Detalle: ' + secondaryReadProblems.join(' | '));
+              // Para confirmar la carga y permitir agendar prácticas solo son indispensables
+              // los bins de inventario y prácticas. Usuarios, biblioteca y horarios son
+              // módulos independientes: si alguno falla, no bloqueamos el formulario, pero
+              // tampoco permitimos una sincronización integral que pudiera sobrescribirlo.
+              const inventoryRead = reads[2];
+              const inventoryValid = inventoryRead.status === 'fulfilled' && !!(inventoryRead.value || {}).invDelta;
+              if (!inventoryValid) {
+                const reason = inventoryRead.status === 'rejected'
+                  ? (inventoryRead.reason?.message || String(inventoryRead.reason || 'error desconocido'))
+                  : 'el bin respondió, pero no contiene invDelta';
+                throw new Error('No se pudo confirmar la lectura del inventario: ' + reason + '. Se bloqueó el guardado para proteger los datos.');
               }
+              const optionalBinSpecs = [
+                { name: 'usuarios', index: 3, valid: r => !!r.profiles },
+                { name: 'biblioteca', index: 4, valid: r => Array.isArray(r.libraryBooks) },
+                { name: 'horarios', index: 5, valid: r => !!r.scheduleFiles }
+              ];
+              const optionalBinProblems = optionalBinSpecs.filter(spec => {
+                const result = reads[spec.index];
+                return result.status !== 'fulfilled' || !spec.valid(result.value || {});
+              }).map(spec => {
+                const result = reads[spec.index];
+                const detail = result.status !== 'fulfilled'
+                  ? (result.reason?.message || 'no se pudo leer')
+                  : 'estructura incompleta o no reconocida';
+                return spec.name + ': ' + detail;
+              });
+              this._cloudFullSyncAvailable = optionalBinProblems.length === 0;
               // Fichas SGA: almacenamiento independiente, vinculadas por el ID estable del reactivo.
               // Si el GET del bin SGA falla, no intentamos migrar ni escribir datos vacíos:
               // se conserva el respaldo local disponible y el resto de la aplicación continúa.
@@ -4323,7 +4333,14 @@ function appData() {
               }
               // Si hay datos semilla que guardar, saveToCloud escribe en los cuatro
               // bins secundarios y en el nuevo bin de prácticas; nunca en el original.
-              if (seedDataImported || legacySplitDataPresent || this._practiceDataRecoveryPending) await this.saveToCloud();
+              if ((seedDataImported || legacySplitDataPresent || this._practiceDataRecoveryPending) && this._cloudFullSyncAvailable) {
+                await this.saveToCloud();
+              } else if ((seedDataImported || legacySplitDataPresent || this._practiceDataRecoveryPending) && !this._cloudFullSyncAvailable) {
+                console.warn('Sincronización integral omitida: uno o más bins opcionales no pudieron leerse. No se escribieron usuarios, biblioteca ni horarios.');
+              }
+              if (optionalBinProblems.length && !silent && window.Swal) {
+                Swal.fire({ icon: 'warning', title: 'Prácticas cargadas; sincronización parcial', text: 'Puedes continuar con las prácticas. No se confirmó la lectura de: ' + optionalBinProblems.join(' | ') + '. Sus módulos no se sincronizarán hasta recuperar la conexión; no se sobrescribieron esos bins.' });
+              }
               await this.autoAssignPending();
             } catch (e) {
               this._practiceDataLoaded = false;
@@ -4405,6 +4422,11 @@ function appData() {
 
         async saveToCloud() {
           if (this.currentUser?.role === 'guest') { console.warn('Acceso de invitado: guardado bloqueado.'); return false; }
+          if (!this._cloudFullSyncAvailable) {
+            this._lastCloudSaveError = 'La sincronización integral está pausada porque no se confirmó la lectura de usuarios, biblioteca u horarios. Se protegieron esos bins para evitar sobrescribirlos.';
+            console.warn(this._lastCloudSaveError);
+            return false;
+          }
           if (!this._practiceDataLoaded || this._practiceDataLoadError) {
             this._lastCloudSaveError = 'La carga de prácticas no está confirmada. Se bloqueó el guardado para evitar sobrescribir el historial.';
             console.error(this._lastCloudSaveError);
