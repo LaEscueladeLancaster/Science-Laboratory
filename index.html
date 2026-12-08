@@ -3760,6 +3760,7 @@ function appData() {
         _practiceDataLoaded: false,
         _cloudFullSyncAvailable: false,
         _practiceDataLoadError: false,
+        _lastCloudLoadError: '',
         _practiceDataRecoveryPending: false,
 
         printMode: 'standard',
@@ -4065,6 +4066,7 @@ function appData() {
           const cloudFetchTask = (async () => {
             this._practiceDataLoaded = false;
             this._practiceDataLoadError = false;
+            this._lastCloudLoadError = '';
             this._practiceDataRecoveryPending = false;
             if (!silent) this.isLoading = true;
             try {
@@ -4345,6 +4347,7 @@ function appData() {
             } catch (e) {
               this._practiceDataLoaded = false;
               this._practiceDataLoadError = true;
+              this._lastCloudLoadError = String(e?.message || e || 'Error desconocido al cargar los bins');
               console.error('Error al sincronizar los bins:', e);
               if (!silent && window.Swal) Swal.fire({ icon: 'error', title: 'No se pudo completar la sincronización', text: 'El bin histórico no se modifica. Se bloqueó el guardado para proteger los datos que no pudieron recuperarse. Revisa el detalle de cada bin; si indica CORS o Failed to fetch, el problema debe resolverse en el servidor o en un intermediario seguro, no agregando encabezados desde este HTML. Detalle: ' + (e.message || 'Error de conexión') });
             } finally {
@@ -4382,7 +4385,8 @@ function appData() {
           if (this.currentUser?.role === 'guest') { console.warn('Acceso de invitado: guardado bloqueado.'); return false; }
           if (!this._practiceDataLoaded || this._practiceDataLoadError) {
             this._lastCloudSaveError = 'La carga de prácticas no está confirmada. Se bloqueó el guardado para evitar sobrescribir el historial.';
-            console.error(this._lastCloudSaveError);
+            console.error(this._lastCloudSaveError, this._lastCloudLoadError ? 'Causa del último intento de carga: ' + this._lastCloudLoadError : 'No hay detalle del último intento de carga.');
+            if (window.Swal) Swal.fire({ icon: 'error', title: 'No se puede confirmar la carga', html: '<p>Se protegió el historial y no se envió la práctica.</p><p class="mt-2 text-left text-sm"><b>Motivo del último intento de conexión:</b><br>' + this.esc(this._lastCloudLoadError || 'No se recibió un detalle. Abre la consola del navegador para revisar el error de red.') + '</p>', confirmButtonText: 'Entendido' });
             return false;
           }
           if (this._cloudPracticeSaveInFlight) {
