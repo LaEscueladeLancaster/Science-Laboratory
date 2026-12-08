@@ -1722,7 +1722,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                 <template x-for="b in c.items.slice(0,3)" :key="b.id">
                   <div class="mt-1 text-xs font-bold truncate px-1.5 py-0.5 rounded border" :class="getSubjectBadgeStyle(b.subject)" x-text="'P' + b.startPeriod + ' ' + (b.practiceName || b.subject)"></div>
                 </template>
-                <template x-for="st in (!isStudent ? stationery.filter(x => this.stationeryDates(x).includes(c.dateStr)) : [])" :key="'st'+st.id">
+                <template x-for="st in (!isStudent ? stationery.filter(stItem => stationeryDates(stItem).includes(c.dateStr)) : [])" :key="'st'+st.id">
                   <button type="button" @click.stop="openStationeryDetail(st, c.dateStr)" class="calendar-stationery mt-1 w-full text-left text-xs font-semibold px-1.5 py-1 rounded border bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100" title="Abrir solicitud de papelería">
                     <span x-text="'📎 P' + ((stationerySessionFor(st, c.dateStr) || {}).period || st.period || '—') + ' · ' + (st.purpose || 'Solicitud de material')"></span>
                     <span class="block font-semibold" x-text="stSpaceLabel(stationerySessionFor(st, c.dateStr)) + ' · ' + (st.requester || '') + (st.status === 'Entregada' ? ' · Entregada' : ' · Pendiente')"></span>
@@ -3662,7 +3662,7 @@ function appData() {
         stFilter: 'Pendiente',
         stForm: { sessions: [{ date: '', period: '', space: '', classroom: '' }], purpose: '', grade: '', notes: '', items: [{ name: '', quantity: '' }] },
         stQuick: ['Reglas', 'Caja de colores', 'Material para maquetas', 'Cartulina', 'Plumones', 'Tijeras', 'Pegamento', 'Cinta adhesiva', 'Hojas de colores', 'Marcadores'],
-        appVersion: '17-nov-2026 · atención unificada y permisos de inventario',
+        appVersion: '08-dic-2026 · correcciones de inicialización y diagnóstico de sincronización',
         resetUserId: '',
         resetTemp: '',
         // Correo de contacto indicado para configurar recuperación en el servicio de autenticación.
@@ -3781,6 +3781,10 @@ function appData() {
           '#4f46e5', '#0891b2', '#65a30d', '#c026d3', '#ea580c'
         ],
 
+        // Filtros inicializados desde el arranque para que Alpine no evalúe
+        // x-model con referencias inexistentes antes de abrir el formulario.
+        slideRequestSearch: '',
+        bookRequestSearch: '',
         formData: {
           practiceName: '',
           labType: 'Laboratorio 26',
@@ -3799,6 +3803,11 @@ function appData() {
           materialsList: [{ name: '', quantity: '', perTeam: true }],
           stationeryList: [{ name: '', quantity: '' }],
           referencesList: [{ name: '', url: '' }],
+          needsSlides: false,
+          selectedSlideItems: [],
+          needsBooks: false,
+          selectedBookItems: [],
+          ppeRequirements: { bata: true, goggles: true },
           group: '',
           sessions: [{ date: '', startPeriod: '1', durationPeriods: '1', labType: 'Laboratorio 26', classroomNumber: '', group: '', studentsCount: '', groupFormat: 'Parejas', teamsCount: '', notes: '' }],
           miscMaterialsList: [{ name: '', quantity: '' }],
@@ -4162,8 +4171,24 @@ function appData() {
               this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
               this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
 
-              if (reads.slice(2).some(r => r.status !== 'fulfilled') || !inventoryRec.invDelta || !usersRec.profiles || !Array.isArray(libraryRec.libraryBooks) || !schedulesRec.scheduleFiles || !sgaBinRec || typeof sgaBinRec !== 'object') {
-                throw new Error('Las prácticas sí se cargaron desde su bin, pero uno de los bins secundarios (incluido el nuevo bin SGA) no pudo leerse o tiene una estructura distinta. No se guardó ningún cambio.');
+              const secondaryReadNames = ['inventario', 'usuarios', 'biblioteca', 'horarios', 'SGA'];
+              const secondaryReadIndexes = [2, 3, 4, 5, 6];
+              const secondaryReadProblems = secondaryReadIndexes.map((readIndex, i) => {
+                const result = reads[readIndex];
+                if (result.status !== 'fulfilled') {
+                  const reason = result.reason && result.reason.message ? result.reason.message : String(result.reason || 'error desconocido');
+                  return secondaryReadNames[i] + ': ' + reason;
+                }
+                const record = result.value || {};
+                const valid = i === 0 ? !!record.invDelta
+                  : i === 1 ? !!record.profiles
+                  : i === 2 ? Array.isArray(record.libraryBooks)
+                  : i === 3 ? !!record.scheduleFiles
+                  : !!record && typeof record === 'object';
+                return valid ? '' : secondaryReadNames[i] + ': el bin respondió, pero su estructura no contiene los campos esperados';
+              }).filter(Boolean);
+              if (secondaryReadProblems.length) {
+                throw new Error('Las prácticas sí se cargaron, pero no se pudieron validar todos los bins secundarios. No se guardó ningún cambio para evitar sobrescribir datos. Detalle por bin: ' + secondaryReadProblems.join(' | ') + '. Si aparece “Failed to fetch” o CORS, el navegador no puede leer la respuesta de JSONBin; el encabezado CORS debe corregirse en el servidor o mediante un intermediario seguro.');
               }
               // Fichas SGA: almacenamiento independiente, vinculadas por el ID estable del reactivo.
               // Primera carga: copiar al bin SGA las fichas históricas que estaban dentro de invDelta,
@@ -4286,7 +4311,7 @@ function appData() {
               this._practiceDataLoaded = false;
               this._practiceDataLoadError = true;
               console.error('Error al sincronizar los bins:', e);
-              if (!silent && window.Swal) Swal.fire({ icon: 'error', title: 'No se pudo completar la sincronización', text: 'No se modificó el bin original. Revisa la Access Key y los permisos de los seis bins secundarios. Detalle: ' + (e.message || 'Error de conexión') });
+              if (!silent && window.Swal) Swal.fire({ icon: 'error', title: 'No se pudo completar la sincronización', text: 'El bin histórico no se modifica. Se bloqueó el guardado para proteger los datos que no pudieron recuperarse. Revisa el detalle de cada bin; si indica CORS o Failed to fetch, el problema debe resolverse en el servidor o en un intermediario seguro, no agregando encabezados desde este HTML. Detalle: ' + (e.message || 'Error de conexión') });
             } finally {
               this.isLoading = false;
             }
