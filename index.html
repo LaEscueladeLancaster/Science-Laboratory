@@ -3689,6 +3689,7 @@ function appData() {
         soundOn: localStorage.getItem('lancaster_sound') !== 'off',
         profiles: {},
         reagentSafetyRecords: {},
+        _sgaCloudAvailable: false,
         dayDate: (() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); })(),
         isProfileOpen: false,
         profileTab: 'datos',
@@ -4171,8 +4172,13 @@ function appData() {
               this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
               this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
 
-              const secondaryReadNames = ['inventario', 'usuarios', 'biblioteca', 'horarios', 'SGA'];
-              const secondaryReadIndexes = [2, 3, 4, 5, 6];
+              // SGA se valida por separado: un fallo de CORS/permisos en ese bin
+              // no debe impedir que carguen inventario, usuarios, biblioteca y horarios.
+              // No se considera que las fichas estén sincronizadas si la lectura falla.
+              const sgaCloudReadOk = reads[6].status === 'fulfilled';
+              this._sgaCloudAvailable = sgaCloudReadOk;
+              const secondaryReadNames = ['inventario', 'usuarios', 'biblioteca', 'horarios'];
+              const secondaryReadIndexes = [2, 3, 4, 5];
               const secondaryReadProblems = secondaryReadIndexes.map((readIndex, i) => {
                 const result = reads[readIndex];
                 if (result.status !== 'fulfilled') {
@@ -4188,8 +4194,16 @@ function appData() {
                 return valid ? '' : secondaryReadNames[i] + ': el bin respondió, pero su estructura no contiene los campos esperados';
               }).filter(Boolean);
               if (secondaryReadProblems.length) {
-                throw new Error('Las prácticas sí se cargaron, pero no se pudieron validar todos los bins secundarios. No se guardó ningún cambio para evitar sobrescribir datos. Detalle por bin: ' + secondaryReadProblems.join(' | ') + '. Si aparece “Failed to fetch” o CORS, el navegador no puede leer la respuesta de JSONBin; el encabezado CORS debe corregirse en el servidor o mediante un intermediario seguro.');
+                throw new Error('No se pudieron validar los bins secundarios necesarios para cargar los datos. No se modificó ningún bin. Detalle: ' + secondaryReadProblems.join(' | '));
               }
+              // Fichas SGA: almacenamiento independiente, vinculadas por el ID estable del reactivo.
+              // Si el GET del bin SGA falla, no intentamos migrar ni escribir datos vacíos:
+              // se conserva el respaldo local disponible y el resto de la aplicación continúa.
+              if (!sgaCloudReadOk) {
+                console.warn('El bin SGA no pudo leerse. Se omite su migración y sincronización; no se escribirá sobre ese bin.');
+                const localSga = typeof this.readLocalReagentSafety === 'function' ? this.readLocalReagentSafety() : {};
+                this.reagentSafetyRecords = localSga && typeof localSga === 'object' ? localSga : {};
+              } else {
               // Fichas SGA: almacenamiento independiente, vinculadas por el ID estable del reactivo.
               // Primera carga: copiar al bin SGA las fichas históricas que estaban dentro de invDelta,
               // sin modificar ni borrar el bin de inventario. Los registros ya existentes en SGA prevalecen.
@@ -4222,6 +4236,7 @@ function appData() {
                 sgaRecords = verifiedMap;
               }
               this.reagentSafetyRecords = sgaRecords;
+              }
               this.bookings = practiceSource.bookings;
               this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
               this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
@@ -4300,6 +4315,9 @@ function appData() {
               this.applyRoster(rec);
               this._practiceDataLoaded = true;
               this._practiceDataLoadError = false;
+              if (!sgaCloudReadOk && !silent && window.Swal) {
+                Swal.fire({ icon: 'warning', title: 'Inventario cargado; SGA pendiente de conexión', text: 'El resto de la Bitácora pudo cargarse. No se pudieron recuperar las fichas del bin SGA, por lo que no se modificó ese bin. Las fichas que existan únicamente en la nube no aparecerán hasta restablecer su lectura.' });
+              }
               if (this._practiceDataRecoveryPending) {
                 console.warn('Se recuperaron registros históricos adicionales de prácticas/papelería/vales desde el bin original. Se conservaron en memoria y se integrarán en el siguiente guardado verificado.');
               }
