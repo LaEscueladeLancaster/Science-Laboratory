@@ -3755,6 +3755,10 @@ function appData() {
         rangeMaterials: false,
         rangeRows: [],
         bookings: [],
+        // Evita que una acción de usuario escriba listas vacías si la carga de prácticas falló.
+        _practiceDataLoaded: false,
+        _practiceDataLoadError: false,
+        _practiceDataRecoveryPending: false,
 
         printMode: 'standard',
         printHeaderTitle: 'Reporte Diario',
@@ -4016,12 +4020,41 @@ function appData() {
             console.error('JSONBin rechazó la escritura', { binId, payloadBytes, fields: Object.fromEntries(Object.entries(payload || {}).map(([k,v]) => [k, new TextEncoder().encode(JSON.stringify(v)).length])) });
             throw new Error('No se pudo guardar el bin ' + binId + ' (HTTP ' + response.status + ', carga aproximada: ' + payloadBytes + ' bytes). ' + detail);
           }
+          // Un HTTP 2xx confirma la petición, no que el registro recuperable sea idéntico.
+          // Leer de vuelta permite detectar rechazos parciales, límites y discrepancias antes
+          // de que la interfaz informe que el cambio quedó sincronizado.
+          const confirmed = await this.readCloudBin(binId);
+          const stable = value => Array.isArray(value) ? value.map(stable) : (value && typeof value === 'object' ? Object.keys(value).sort().reduce((out, key) => { out[key] = stable(value[key]); return out; }, {}) : value);
+          if (JSON.stringify(stable(confirmed)) !== JSON.stringify(stable(payload))) {
+            const expectedBytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+            const receivedBytes = new TextEncoder().encode(JSON.stringify(confirmed)).length;
+            throw new Error('JSONBin respondió a la escritura del bin ' + binId + ', pero la lectura de verificación no coincide (enviado: ' + expectedBytes + ' bytes; recuperado: ' + receivedBytes + ' bytes). El cambio no se marcará como sincronizado.');
+          }
           return true;
+        },
+
+        mergeCloudRecords(legacyRecords, currentRecords) {
+          // Conserva el historial del bin original y deja prevalecer la versión
+          // del bin nuevo cuando ambos contienen el mismo identificador.
+          const merged = new Map();
+          const add = (record, index, source) => {
+            if (!record || typeof record !== 'object') return;
+            const id = record.id != null && String(record.id).trim() !== ''
+              ? String(record.id)
+              : 'fallback:' + JSON.stringify(record);
+            merged.set(id, { ...record });
+          };
+          (Array.isArray(legacyRecords) ? legacyRecords : []).forEach((r, i) => add(r, i, 'legacy'));
+          (Array.isArray(currentRecords) ? currentRecords : []).forEach((r, i) => add(r, i, 'current'));
+          return [...merged.values()];
         },
 
         async fetchFromCloud(silent = false) {
           if (this._cloudFetchInFlight) return this._cloudFetchInFlight;
           const cloudFetchTask = (async () => {
+            this._practiceDataLoaded = false;
+            this._practiceDataLoadError = false;
+            this._practiceDataRecoveryPending = false;
             if (!silent) this.isLoading = true;
             try {
               // El bin original se consulta SOLO para recuperar los datos históricos.
@@ -4051,32 +4084,64 @@ function appData() {
                 throw new Error('No se pudo leer el bin de prácticas. No se modificó ningún dato.');
               }
 
-              // La migración se ejecuta una sola vez. Antes de marcarla, se exige
-              // encontrar bookings reales en el bin histórico; así no se copia una lista vacía.
+              // El bin original es de solo lectura. Si el bin nuevo está marcado
+              // como migrado pero quedó vacío/incompleto, recuperamos el historial
+              // del original y lo combinamos sin duplicar IDs. El bin nuevo prevalece
+              // en conflictos para conservar ediciones posteriores a la migración.
               const practiceDataMigrated = practicesRec.practiceDataMigrated === true;
+              const legacyBookings = Array.isArray(legacyMain.bookings) ? legacyMain.bookings : [];
+              const currentBookings = Array.isArray(practicesRec.bookings) ? practicesRec.bookings : [];
               let practiceSource;
               if (practiceDataMigrated) {
                 if (!Array.isArray(practicesRec.bookings)) {
-                  throw new Error('El nuevo bin de prácticas está marcado como migrado, pero no contiene una lista válida de prácticas. No se modificó ningún bin.');
+                  throw new Error('El nuevo bin de prácticas está marcado como migrado, pero no contiene una lista válida. No se modificó ningún bin.');
                 }
-                practiceSource = practicesRec;
-                // Los registros confirmados en JSONBin se muestran aunque otro
-                // bin secundario falle al cargar.
-                this.bookings = practiceSource.bookings;
-                this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
-                this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
+                if (practicesRec.bookings.length === 0 && reads[0].status !== 'fulfilled') {
+                  throw new Error('El bin nuevo de prácticas está vacío y no se pudo leer el bin histórico. Se bloqueó la carga y cualquier guardado para evitar reemplazar registros que no pudieron recuperarse.');
+                }
+                // Si el bin nuevo conserva registros, es la versión vigente: no mezclamos
+                // automáticamente el historial antiguo porque no existen marcas de baja
+                // (tombstones) y podríamos resucitar prácticas eliminadas deliberadamente.
+                // Si está vacío, recuperamos el historial completo del bin original.
+                const mergedBookings = currentBookings.length
+                  ? currentBookings
+                  : this.mergeCloudRecords(legacyBookings, []);
+                const currentStationery = Array.isArray(practicesRec.stationery) ? practicesRec.stationery : [];
+                const currentVales = Array.isArray(practicesRec.vales) ? practicesRec.vales : [];
+                const currentTemplates = Array.isArray(practicesRec.practiceTemplates) ? practicesRec.practiceTemplates : [];
+                const mergedStationery = currentStationery.length
+                  ? currentStationery
+                  : this.mergeCloudRecords(Array.isArray(legacyMain.stationery) ? legacyMain.stationery : [], []);
+                const mergedVales = currentVales.length
+                  ? currentVales
+                  : this.mergeCloudRecords(Array.isArray(legacyMain.vales) ? legacyMain.vales : [], []);
+                const mergedTemplates = currentTemplates.length
+                  ? currentTemplates
+                  : this.mergeCloudRecords(Array.isArray(legacyMain.practiceTemplates) ? legacyMain.practiceTemplates : [], []);
+                this._practiceDataRecoveryPending =
+                  (!currentBookings.length && mergedBookings.length > 0) ||
+                  (!currentStationery.length && mergedStationery.length > 0) ||
+                  (!currentVales.length && mergedVales.length > 0) ||
+                  (!currentTemplates.length && mergedTemplates.length > 0);
+                practiceSource = {
+                  ...practicesRec,
+                  bookings: mergedBookings,
+                  stationery: mergedStationery,
+                  vales: mergedVales,
+                  practiceTemplates: mergedTemplates
+                };
               } else {
-                if (!Array.isArray(legacyMain.bookings) || legacyMain.bookings.length === 0) {
-                  throw new Error('No se encontraron prácticas en el bin original. Se detuvo la migración para evitar copiar una lista vacía.');
+                if (!legacyBookings.length) {
+                  throw new Error('No se encontraron prácticas en el bin original ni una migración confirmada. Se detuvo la carga para evitar guardar una lista vacía.');
                 }
                 practiceSource = {
-                  bookings: legacyMain.bookings,
+                  bookings: legacyBookings,
                   practiceTemplates: Array.isArray(legacyMain.practiceTemplates) ? legacyMain.practiceTemplates : [],
                   stationery: Array.isArray(legacyMain.stationery) ? legacyMain.stationery : [],
                   vales: Array.isArray(legacyMain.vales) ? legacyMain.vales : []
                 };
-                // Escribir exclusivamente en el nuevo bin de prácticas. El bin original
-                // permanece intacto y en modo de solo lectura.
+                // Primera migración: escribir solo en el bin nuevo y comprobar
+                // que todos los IDs históricos se recuperaron.
                 await this.writeCloudBin(this.bins.practices, {
                   practiceDataMigrated: true,
                   migratedFrom: this.binId,
@@ -4087,10 +4152,15 @@ function appData() {
                   vales: practiceSource.vales
                 });
                 const migrationCheck = await this.readCloudBin(this.bins.practices);
-                if (migrationCheck.practiceDataMigrated !== true || !Array.isArray(migrationCheck.bookings) || migrationCheck.bookings.length !== practiceSource.bookings.length) {
+                const verifiedIds = new Set((migrationCheck.bookings || []).map(x => String(x?.id)));
+                const missing = practiceSource.bookings.filter(x => !verifiedIds.has(String(x?.id)));
+                if (migrationCheck.practiceDataMigrated !== true || !Array.isArray(migrationCheck.bookings) || missing.length) {
                   throw new Error('JSONBin no confirmó la copia completa de las prácticas. El bin original sigue intacto; no continúes todavía.');
                 }
               }
+              this.bookings = practiceSource.bookings;
+              this.stationery = Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [];
+              this.vales = Array.isArray(practiceSource.vales) ? practiceSource.vales : [];
 
               if (reads.slice(2).some(r => r.status !== 'fulfilled') || !inventoryRec.invDelta || !usersRec.profiles || !Array.isArray(libraryRec.libraryBooks) || !schedulesRec.scheduleFiles || !sgaBinRec || typeof sgaBinRec !== 'object') {
                 throw new Error('Las prácticas sí se cargaron desde su bin, pero uno de los bins secundarios (incluido el nuevo bin SGA) no pudo leerse o tiene una estructura distinta. No se guardó ningún cambio.');
@@ -4203,11 +4273,18 @@ function appData() {
                 seedDataImported = true;
               }
               this.applyRoster(rec);
+              this._practiceDataLoaded = true;
+              this._practiceDataLoadError = false;
+              if (this._practiceDataRecoveryPending) {
+                console.warn('Se recuperaron registros históricos adicionales de prácticas/papelería/vales desde el bin original. Se conservaron en memoria y se integrarán en el siguiente guardado verificado.');
+              }
               // Si hay datos semilla que guardar, saveToCloud escribe en los cuatro
               // bins secundarios y en el nuevo bin de prácticas; nunca en el original.
-              if (seedDataImported || legacySplitDataPresent) await this.saveToCloud();
+              if (seedDataImported || legacySplitDataPresent || this._practiceDataRecoveryPending) await this.saveToCloud();
               await this.autoAssignPending();
             } catch (e) {
+              this._practiceDataLoaded = false;
+              this._practiceDataLoadError = true;
               console.error('Error al sincronizar los bins:', e);
               if (!silent && window.Swal) Swal.fire({ icon: 'error', title: 'No se pudo completar la sincronización', text: 'No se modificó el bin original. Revisa la Access Key y los permisos de los seis bins secundarios. Detalle: ' + (e.message || 'Error de conexión') });
             } finally {
@@ -4243,6 +4320,11 @@ function appData() {
         // Primero persiste el delta de inventario y después los registros de prácticas.
         async savePracticeDataToCloud() {
           if (this.currentUser?.role === 'guest') { console.warn('Acceso de invitado: guardado bloqueado.'); return false; }
+          if (!this._practiceDataLoaded || this._practiceDataLoadError) {
+            this._lastCloudSaveError = 'La carga de prácticas no está confirmada. Se bloqueó el guardado para evitar sobrescribir el historial.';
+            console.error(this._lastCloudSaveError);
+            return false;
+          }
           if (this._cloudPracticeSaveInFlight) {
             try { await this._cloudPracticeSaveInFlight; } catch (_) {}
             return this.savePracticeDataToCloud();
@@ -4250,7 +4332,10 @@ function appData() {
           const task = (async () => {
             this.isLoading = true;
             try {
-              const inventoryPayload = { invDelta: this.makeInvDelta(), inventoryMovements: this.inventoryMovements || [] };
+              const inventoryDelta = this.makeInvDelta();
+              const inventoryMovements = this.inventoryMovements || [];
+              this.writeLocalInventoryDelta(inventoryDelta, inventoryMovements);
+              const inventoryPayload = { invDelta: inventoryDelta, inventoryMovements };
               const practicesPayload = {
                 practiceDataMigrated: true,
                 migratedFrom: this.binId,
@@ -4261,6 +4346,7 @@ function appData() {
               };
               await this.writeCloudBin(this.bins.inventory, inventoryPayload);
               await this.writeCloudBin(this.bins.practices, practicesPayload);
+              try { localStorage.removeItem(this.inventoryLocalKey()); } catch (_) {}
               this._lastCloudSaveAt = Date.now();
               return true;
             } catch (e) {
@@ -4276,6 +4362,11 @@ function appData() {
 
         async saveToCloud() {
           if (this.currentUser?.role === 'guest') { console.warn('Acceso de invitado: guardado bloqueado.'); return false; }
+          if (!this._practiceDataLoaded || this._practiceDataLoadError) {
+            this._lastCloudSaveError = 'La carga de prácticas no está confirmada. Se bloqueó el guardado para evitar sobrescribir el historial.';
+            console.error(this._lastCloudSaveError);
+            return false;
+          }
           if (this._cloudSaveInFlight) {
             try { await this._cloudSaveInFlight; } catch (_) {}
             return this.saveToCloud();
@@ -4283,7 +4374,10 @@ function appData() {
           const saveTask = (async () => {
             this.isLoading = true;
             try {
-              const inventoryPayload = { invDelta: this.makeInvDelta(), inventoryMovements: this.inventoryMovements || [] };
+              const inventoryDelta = this.makeInvDelta();
+              const inventoryMovements = this.inventoryMovements || [];
+              this.writeLocalInventoryDelta(inventoryDelta, inventoryMovements);
+              const inventoryPayload = { invDelta: inventoryDelta, inventoryMovements };
               const usersPayload = { profiles: this.profiles || {}, students: this.students || [], extraUsers: this.extraUsers || [], inactiveUsers: this.inactiveUsers || [] };
               const libraryPayload = { libraryBooks: this.libraryBooks || [], librarySeedVersion: this.librarySeedVersion || 1, bookLoans: this.bookLoans || [], interLoans: this.interLoans || [] };
               const schedulesPayload = { scheduleFiles: this.scheduleFiles || {}, scheduleSeedVersion: this.scheduleSeedVersion || 4 };
@@ -4303,6 +4397,7 @@ function appData() {
               // Las 69 plantillas institucionales permanecen en el HTML; solo se guardan
               // plantillas nuevas o modificaciones para mantener el registro bajo 100 KB.
               await this.writeCloudBin(this.bins.practices, practicesPayload);
+              try { localStorage.removeItem(this.inventoryLocalKey()); } catch (_) {}
               this._lastCloudSaveAt = Date.now();
               return true;
             } catch (e) {
@@ -7802,6 +7897,15 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
             const records = Array.isArray(current.sgaRecords)
               ? Object.fromEntries(current.sgaRecords.filter(x => x && x.id != null).map(x => [String(x.id), x]))
               : { ...(current.sgaRecords || {}) };
+            // Las etiquetas se reconstruyen desde sus datos al imprimir. Guardar también
+            // el SVG completo duplicaba información y hacía crecer rápidamente el bin SGA
+            // hasta superar el límite de almacenamiento de JSONBin.
+            if (Array.isArray(item.safetyData.generatedLabels)) {
+              item.safetyData = {
+                ...item.safetyData,
+                generatedLabels: item.safetyData.generatedLabels.map(({ svg, ...label }) => label)
+              };
+            }
             records[String(item.id)] = {
               id: String(item.id),
               name: item.name || '',
@@ -7971,9 +8075,12 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           });
           if(!r.isConfirmed)return;
           const v=r.value, label={id:editLabel?.id||'LBL-'+Date.now(),createdAt:editLabel?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:editLabel?.createdBy||this.currentUser?.name||'',size:v.size,widthMm:({mini:50,miniPlus:55,intermedia:60,small:70,medium:100,large:150})[v.size],heightMm:({mini:35,miniPlus:37.5,intermedia:40,small:40,medium:60,large:90})[v.size],data:{name:v.name,formula:v.formula,cas:v.cas,signal:v.signal,pictograms:v.pict,hStatements:v.h,pStatements:v.p,concentration:v.conc,location:v.location,emergencyContact:v.emergency,sdsSource:d.sdsSource,sdsDate:d.sdsDate,labelValidated:v.labelValidated}};
-          label.svg=this.reagentLabelSvg(item,label.data,label.size);
-          label.heightMm=Number(label.svg.match(/height="([0-9.]+)mm"/)?.[1])||label.heightMm;
-          const existing=(d.generatedLabels||[]); item.safetyData={...d,generatedLabels:editLabel?existing.map(x=>x.id===editLabel.id?label:x):[...existing,label],lastGeneratedLabelId:label.id};
+          // El SVG se genera al momento de previsualizar/imprimir; no se almacena una
+          // segunda copia pesada de la imagen dentro de JSONBin.
+          const generatedSvg=this.reagentLabelSvg(item,label.data,label.size);
+          label.heightMm=Number(generatedSvg.match(/height="([0-9.]+)mm"/)?.[1])||label.heightMm;
+          const existing=(d.generatedLabels||[]).map(({svg, ...savedLabel})=>savedLabel);
+          item.safetyData={...d,generatedLabels:editLabel?existing.map(x=>x.id===editLabel.id?label:x):[...existing,label],lastGeneratedLabelId:label.id};
           const ok=await this.saveReagentSafetyVerified(item);
           if(ok){await Swal.fire({icon:'success',title:'Etiqueta guardada',html:`Se guardó una imagen SVG de ${label.widthMm} × ${label.heightMm} mm en el registro de <b>${esc(item.name)}</b>.`,showCancelButton:true,confirmButtonText:'Imprimir ahora',cancelButtonText:'Cerrar'}).then(x=>{if(x.isConfirmed)this.printSavedReagentLabel(item,label.id);});}
         },
