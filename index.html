@@ -3762,6 +3762,10 @@ function appData() {
         _practiceDataLoadError: false,
         _lastCloudLoadError: '',
         _practiceDataRecoveryPending: false,
+        // Cola global para evitar ráfagas simultáneas contra JSONBin (HTTP 429).
+        // Separa el inicio de cada solicitud y conserva el orden de lectura/escritura.
+        _jsonBinQueue: Promise.resolve(),
+        _jsonBinNextAt: 0,
 
         printMode: 'standard',
         printHeaderTitle: 'Reporte Diario',
@@ -3902,7 +3906,7 @@ function appData() {
                   return;
                 }
                 try {
-                  const verify = await fetch(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+                  const verify = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
                   if (!verify.ok) throw new Error('HTTP ' + verify.status);
                   const remote = (await verify.json()).record || {};
                   if (!Array.isArray(remote.students) || !remote.students.some(x => x.email === email && x.name === n)) throw new Error('El alumno no aparece en el registro remoto.');
@@ -4010,21 +4014,60 @@ function appData() {
           }
         },
 
+        // Ejecuta las llamadas a JSONBin en una sola cola por pestaña.
+        // Las lecturas pueden reintentarse ante 429/503; las escrituras nunca se
+        // repiten automáticamente para evitar duplicar o pisar cambios.
+        async requestJsonBin(url, options = {}, retryRead = false) {
+          const previous = this._jsonBinQueue || Promise.resolve();
+          let releaseQueue;
+          const queueTurn = new Promise(resolve => { releaseQueue = resolve; });
+          this._jsonBinQueue = previous.catch(() => {}).then(() => queueTurn);
+          await previous.catch(() => {});
+          try {
+            let attempt = 0;
+            while (true) {
+              const waitMs = Math.max(0, Number(this._jsonBinNextAt || 0) - Date.now());
+              if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
+              // Una solicitud por segundo como máximo desde esta pestaña.
+              this._jsonBinNextAt = Date.now() + 1100;
+              const response = await fetch(url, options);
+              const retryableStatus = response.status === 429 || response.status === 503 || response.status === 502 || response.status === 504;
+              if (retryRead && retryableStatus && attempt < 3) {
+                let retryDelay = 0;
+                const retryAfter = response.headers && response.headers.get ? response.headers.get('Retry-After') : null;
+                if (retryAfter) {
+                  const seconds = Number(retryAfter);
+                  const dateDelay = Date.parse(retryAfter) - Date.now();
+                  retryDelay = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : (Number.isFinite(dateDelay) && dateDelay > 0 ? dateDelay : 0);
+                }
+                if (!retryDelay) retryDelay = [2000, 5000, 10000][attempt];
+                console.warn('JSONBin respondió HTTP ' + response.status + '. Reintento de lectura ' + (attempt + 1) + '/3 en ' + Math.ceil(retryDelay / 1000) + ' s.');
+                await new Promise(resolve => setTimeout(resolve, Math.min(retryDelay, 60000)));
+                attempt++;
+                continue;
+              }
+              return response;
+            }
+          } finally {
+            releaseQueue();
+          }
+        },
+
         async readCloudBin(binId) {
-          const response = await fetch(`https://api.jsonbin.io/v3/b/${binId}/latest`, {
+          const response = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${binId}/latest`, {
             method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store'
-          });
+          }, true);
           if (!response.ok) throw new Error('No se pudo leer el bin ' + binId + ' (HTTP ' + response.status + ').');
           const data = await response.json();
           return data && data.record && typeof data.record === 'object' ? data.record : {};
         },
 
         async writeCloudBin(binId, payload) {
-          const response = await fetch(`https://api.jsonbin.io/v3/b/${binId}`, {
+          const response = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${binId}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json', 'X-Access-Key': this.getAccessKey() },
             body: JSON.stringify(payload)
-          });
+          }, false);
           if (!response.ok) {
             let detail = '';
             try { detail = (await response.text()).slice(0, 500); } catch (_) {}
@@ -4384,9 +4427,12 @@ function appData() {
         async savePracticeDataToCloud() {
           if (this.currentUser?.role === 'guest') { console.warn('Acceso de invitado: guardado bloqueado.'); return false; }
           if (!this._practiceDataLoaded || this._practiceDataLoadError) {
-            this._lastCloudSaveError = 'La carga de prácticas no está confirmada. Se bloqueó el guardado para evitar sobrescribir el historial.';
-            console.error(this._lastCloudSaveError, this._lastCloudLoadError ? 'Causa del último intento de carga: ' + this._lastCloudLoadError : 'No hay detalle del último intento de carga.');
-            if (window.Swal) Swal.fire({ icon: 'error', title: 'No se puede confirmar la carga', html: '<p>Se protegió el historial y no se envió la práctica.</p><p class="mt-2 text-left text-sm"><b>Motivo del último intento de conexión:</b><br>' + this.esc(this._lastCloudLoadError || 'No se recibió un detalle. Abre la consola del navegador para revisar el error de red.') + '</p>', confirmButtonText: 'Entendido' });
+            const loadReason = this._lastCloudLoadError || 'No se recibió un detalle del intento de carga. Puede que la carga inicial no se haya ejecutado en esta sesión.';
+            this._lastCloudSaveError = 'La carga de prácticas no está confirmada. Se bloqueó el guardado para evitar sobrescribir el historial. Motivo de conexión: ' + loadReason;
+            console.error(this._lastCloudSaveError);
+            // El aviso final del formulario muestra _lastCloudSaveError. No abrir
+            // otro Swal aquí: el segundo aviso sustituiría al primero y ocultaría
+            // la causa técnica que necesitamos diagnosticar.
             return false;
           }
           if (this._cloudPracticeSaveInFlight) {
@@ -5134,7 +5180,7 @@ safeUrl(u) {
             const cur = this.myProfile.scheduleFile;
             const headers = { 'Content-Type': 'application/json', 'X-Access-Key': this.getAccessKey() };
             if (!(cur && cur.binId)) { headers['X-Bin-Private'] = 'true'; headers['X-Bin-Name'] = 'horario-' + this.profileKey; }
-            const res = await fetch('https://api.jsonbin.io/v3/b' + (cur && cur.binId ? '/' + cur.binId : ''), { method: cur && cur.binId ? 'PUT' : 'POST', headers, body: JSON.stringify({ name: f.name, type, data }) });
+            const res = await this.requestJsonBin('https://api.jsonbin.io/v3/b' + (cur && cur.binId ? '/' + cur.binId : ''), { method: cur && cur.binId ? 'PUT' : 'POST', headers, body: JSON.stringify({ name: f.name, type, data }) }, false);
             if (!res.ok) throw new Error('upload');
             const binId = cur && cur.binId ? cur.binId : (await res.json()).metadata.id;
             this.setProfile({ scheduleFile: { binId, name: f.name, type } });
@@ -5150,7 +5196,7 @@ safeUrl(u) {
           const f = (this.profiles[key] || {}).scheduleFile;
           if (!f) return;
           try {
-            const r = await fetch('https://api.jsonbin.io/v3/b/' + f.binId + '/latest', { headers: { 'X-Access-Key': this.getAccessKey() } });
+            const r = await this.requestJsonBin('https://api.jsonbin.io/v3/b/' + f.binId + '/latest', { headers: { 'X-Access-Key': this.getAccessKey() } }, true);
             if (!r.ok) throw new Error('read');
             const rec = (await r.json()).record;
             const url = URL.createObjectURL(await (await fetch(rec.data)).blob());
@@ -5169,7 +5215,7 @@ safeUrl(u) {
         async removeScheduleFile() {
           const f = this.myProfile.scheduleFile;
           if (!f) return;
-          fetch('https://api.jsonbin.io/v3/b/' + f.binId, { method: 'DELETE', headers: { 'X-Access-Key': this.getAccessKey() } }).catch(() => {});
+          this.requestJsonBin('https://api.jsonbin.io/v3/b/' + f.binId, { method: 'DELETE', headers: { 'X-Access-Key': this.getAccessKey() } }, false).catch(() => {});
           this.setProfile({ scheduleFile: null });
           this.schedulePreview = null;
           await this.saveToCloud();
@@ -5266,7 +5312,7 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
           const saved = await this.saveToCloud();
           if (!saved) { this.students = previousStudents; return; }
           try {
-            const check = await fetch(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+            const check = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
             if (!check.ok) throw new Error('HTTP ' + check.status);
             const remote = (await check.json()).record || {};
             if (!Array.isArray(remote.students) || !remote.students.some(x => x.email === email && x.name === name)) throw new Error('Alumno ausente en el registro remoto.');
@@ -5300,7 +5346,7 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
             const saved = await this.saveToCloud();
             if (!saved) { this.students = previousStudents; return; }
             try {
-              const check = await fetch(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+              const check = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
               if (!check.ok) throw new Error('HTTP ' + check.status);
               const remote = (await check.json()).record || {};
               const remoteEmails = new Set((remote.students || []).map(x => x.email));
@@ -5358,7 +5404,7 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
             return;
           }
           try {
-            const check = await fetch(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' });
+            const check = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
             if (!check.ok) throw new Error('No se pudo verificar el registro (' + check.status + ')');
             const remote = (await check.json()).record || {};
             const remoteUser = Array.isArray(remote.extraUsers) && remote.extraUsers.some(x => x.id === id && x.email === email && x.name === name && x.role === role);
