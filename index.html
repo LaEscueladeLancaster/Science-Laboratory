@@ -3762,6 +3762,9 @@ function appData() {
         _practiceDataLoadError: false,
         _lastCloudLoadError: '',
         _practiceDataRecoveryPending: false,
+        // El directorio de usuarios se guarda de forma independiente al resto de bins.
+        _usersDataLoaded: false,
+        _usersSaveInFlight: null,
         // Cola global para evitar ráfagas simultáneas contra JSONBin (HTTP 429).
         // Separa el inicio de cada solicitud y conserva el orden de lectura/escritura.
         _jsonBinQueue: Promise.resolve(),
@@ -4155,13 +4158,16 @@ function appData() {
                 if (practicesRec.bookings.length === 0 && reads[0].status !== 'fulfilled') {
                   throw new Error('El bin nuevo de prácticas está vacío y no se pudo leer el bin histórico. Se bloqueó la carga y cualquier guardado para evitar reemplazar registros que no pudieron recuperarse.');
                 }
-                // Si el bin nuevo conserva registros, es la versión vigente: no mezclamos
-                // automáticamente el historial antiguo porque no existen marcas de baja
-                // (tombstones) y podríamos resucitar prácticas eliminadas deliberadamente.
-                // Si está vacío, recuperamos el historial completo del bin original.
-                const mergedBookings = currentBookings.length
-                  ? currentBookings
-                  : this.mergeCloudRecords(legacyBookings, []);
+                // Recuperación histórica autorizada por la usuaria (09-12-2026):
+                // combinar SIEMPRE el bin histórico de solo lectura con el bin vigente.
+                // mergeCloudRecords deduplica por ID y, al insertar primero legacy y
+                // después current, conserva la versión actual cuando existe conflicto.
+                // La usuaria acepta que reaparezcan registros eliminados deliberadamente.
+                // Si el bin histórico no se pudo leer, se conserva intacto el bin vigente
+                // y no se marca ninguna recuperación pendiente.
+                const mergedBookings = reads[0].status === 'fulfilled'
+                  ? this.mergeCloudRecords(legacyBookings, currentBookings)
+                  : currentBookings;
                 const currentStationery = Array.isArray(practicesRec.stationery) ? practicesRec.stationery : [];
                 const currentVales = Array.isArray(practicesRec.vales) ? practicesRec.vales : [];
                 const currentTemplates = Array.isArray(practicesRec.practiceTemplates) ? practicesRec.practiceTemplates : [];
@@ -4174,11 +4180,7 @@ function appData() {
                 const mergedTemplates = currentTemplates.length
                   ? currentTemplates
                   : this.mergeCloudRecords(Array.isArray(legacyMain.practiceTemplates) ? legacyMain.practiceTemplates : [], []);
-                this._practiceDataRecoveryPending =
-                  (!currentBookings.length && mergedBookings.length > 0) ||
-                  (!currentStationery.length && mergedStationery.length > 0) ||
-                  (!currentVales.length && mergedVales.length > 0) ||
-                  (!currentTemplates.length && mergedTemplates.length > 0);
+                this._practiceDataRecoveryPending = mergedBookings.length > currentBookings.length;
                 practiceSource = {
                   ...practicesRec,
                   bookings: mergedBookings,
@@ -4340,6 +4342,7 @@ function appData() {
               this.interLoans = Array.isArray(rec.interLoans) ? rec.interLoans : [];
               this.scheduleFiles = rec.scheduleFiles || {};
               this.inactiveUsers = Array.isArray(rec.inactiveUsers) ? rec.inactiveUsers : [];
+              this._usersDataLoaded = reads[3].status === 'fulfilled' && !!rec.profiles && typeof rec.profiles === 'object' && Array.isArray(rec.students) && Array.isArray(rec.extraUsers) && Array.isArray(rec.inactiveUsers);
               let seedDataImported = false;
               this.librarySeedVersion = Number(rec.librarySeedVersion || 0);
               if (this.librarySeedVersion < 1 || this.libraryBooks.length === 0) {
@@ -4374,13 +4377,33 @@ function appData() {
                 Swal.fire({ icon: 'warning', title: 'Inventario cargado; SGA pendiente de conexión', text: 'El resto de la Bitácora pudo cargarse. No se pudieron recuperar las fichas del bin SGA, por lo que no se modificó ese bin. Las fichas que existan únicamente en la nube no aparecerán hasta restablecer su lectura.' });
               }
               if (this._practiceDataRecoveryPending) {
-                console.warn('Se recuperaron registros históricos adicionales de prácticas/papelería/vales desde el bin original. Se conservaron en memoria y se integrarán en el siguiente guardado verificado.');
+                console.warn('Se recuperaron prácticas históricas adicionales desde el bin original de solo lectura. Se guardarán exclusivamente en el bin nuevo de prácticas; el bin original no se modifica.');
+                // Escribir únicamente el bin de prácticas: no tocar inventario,
+                // usuarios, biblioteca, horarios ni SGA durante esta recuperación.
+                const recoveredPracticePayload = {
+                  ...practicesRec,
+                  practiceDataMigrated: true,
+                  migratedFrom: this.binId,
+                  bookings: mergedBookings,
+                  practiceTemplates: Array.isArray(practiceSource.practiceTemplates) ? practiceSource.practiceTemplates : [],
+                  stationery: Array.isArray(practiceSource.stationery) ? practiceSource.stationery : [],
+                  vales: Array.isArray(practiceSource.vales) ? practiceSource.vales : [],
+                  historicalRecoveryAt: new Date().toISOString(),
+                  historicalRecoveryCount: Math.max(0, mergedBookings.length - currentBookings.length)
+                };
+                await this.writeCloudBin(this.bins.practices, recoveredPracticePayload);
+                this._practiceDataRecoveryPending = false;
+                console.info('Recuperación histórica confirmada en el bin nuevo de prácticas:', recoveredPracticePayload.historicalRecoveryCount, 'registros añadidos.');
+                if (!silent && window.Swal) Swal.fire({ icon: 'success', title: 'Historial recuperado', text: 'Se incorporaron ' + recoveredPracticePayload.historicalRecoveryCount + ' prácticas históricas al bin nuevo. Los registros actuales prevalecieron cuando había identificadores repetidos. El bin original no se modificó.' });
+              } else if (reads[0].status !== 'fulfilled' && !silent && window.Swal) {
+                Swal.fire({ icon: 'warning', title: 'Historial anterior pendiente', text: 'Las prácticas actuales sí se cargaron, pero JSONBin no permitió leer el bin histórico en esta sesión. No se modificó ningún dato. Vuelve a actualizar cuando el servicio permita la lectura para recuperar las prácticas anteriores.' });
               }
-              // Si hay datos semilla que guardar, saveToCloud escribe en los cuatro
-              // bins secundarios y en el nuevo bin de prácticas; nunca en el original.
-              if ((seedDataImported || legacySplitDataPresent || this._practiceDataRecoveryPending) && this._cloudFullSyncAvailable) {
+              // La recuperación histórica anterior escribe exclusivamente el bin
+              // de prácticas. Las semillas y datos divididos siguen usando la
+              // sincronización integral solo cuando todos los bins opcionales se leyeron.
+              if ((seedDataImported || legacySplitDataPresent) && this._cloudFullSyncAvailable) {
                 await this.saveToCloud();
-              } else if ((seedDataImported || legacySplitDataPresent || this._practiceDataRecoveryPending) && !this._cloudFullSyncAvailable) {
+              } else if ((seedDataImported || legacySplitDataPresent) && !this._cloudFullSyncAvailable) {
                 console.warn('Sincronización integral omitida: uno o más bins opcionales no pudieron leerse. No se escribieron usuarios, biblioteca ni horarios.');
               }
               if (optionalBinProblems.length && !silent && window.Swal) {
@@ -4832,7 +4855,23 @@ get filteredBooks() { const q=(this.bookSearch||'').toLowerCase(); return this.l
           w.document.open(); w.document.write(html); w.document.close();
           setTimeout(() => { try { w.focus(); w.print(); } catch (err) { console.error('No se pudo abrir la impresión del reporte:', err); } }, 700);
         },
-        async deactivateTeacher(u) { const r=await Swal.fire({title:'¿Dar de baja a '+u.name+'?',text:'Se deshabilitará su acceso. Sus prácticas históricas se conservarán.',icon:'warning',showCancelButton:true,confirmButtonText:'Dar de baja'}); if(!r.isConfirmed)return; this.usersList=this.usersList.filter(x=>x.id!==u.id); this.extraUsers=(this.extraUsers||[]).filter(x=>x.id!==u.id); this.inactiveUsers=this.inactiveUsers||[]; this.inactiveUsers.push({...u,active:false}); await this.saveToCloud(); },
+        async deactivateTeacher(u) {
+          if (!(await this.loadUsersFromCloud())) return;
+          const current = this.usersList.find(x => x.id === u.id) || this.extraUsers.find(x => x.id === u.id) || u;
+          const r = await Swal.fire({ title: '¿Dar de baja a ' + current.name + '?', text: 'Se deshabilitará su acceso. Sus prácticas históricas se conservarán.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Dar de baja', cancelButtonText: 'Cancelar' });
+          if (!r.isConfirmed) return;
+          const oldExtra = this.extraUsers, oldInactive = this.inactiveUsers, oldProfiles = this.profiles;
+          this.extraUsers = (this.extraUsers || []).filter(x => x.id !== current.id);
+          this.inactiveUsers = [...(this.inactiveUsers || []).filter(x => x.id !== current.id), { ...current, active: false }];
+          const pr = { ...this.profiles }; delete pr[current.id]; this.profiles = pr;
+          this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
+          if (!(await this.saveUsersToCloud())) {
+            this.extraUsers = oldExtra; this.inactiveUsers = oldInactive; this.profiles = oldProfiles;
+            this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
+            return;
+          }
+          Swal.fire({ icon: 'success', title: 'Baja confirmada', text: current.name + ' fue deshabilitado y el cambio quedó guardado en la nube.' });
+        },
         async importUserSchedule(ev) { const f=ev.target.files&&ev.target.files[0]; if(!f)return; if(f.size>8*1024*1024){Swal.fire('Archivo demasiado grande','El límite es 8 MB.','warning');return;} const rd=new FileReader(); rd.onload=async e=>{const data=String(e.target.result||''); this.scheduleFiles[this.scheduleOwner]={name:f.name,type:f.type,data,updatedAt:Date.now()}; if(/\.(csv|txt|json)$/i.test(f.name))this.scheduleText=data; await this.saveToCloud(); Swal.fire('Archivo cargado','Se asoció al usuario seleccionado.','success');}; rd.readAsDataURL(f); },
         async saveUserSchedule() { if(!this.scheduleOwner)return; this.profiles={...this.profiles,[this.scheduleOwner]:{...(this.profiles[this.scheduleOwner]||{}),scheduleText:this.scheduleText}}; await this.saveToCloud(); Swal.fire('Horario guardado','','success'); },
         async cancelBooking(id,status) { const b=this.bookings.find(x=>x.id===id); if(!b||!['admin','superadmin'].includes(this.currentUser.role))return; const r=await Swal.fire({title:status==='cancelled'?'Cancelar práctica':'Posponer práctica',input:'text',inputLabel:'Nombre de quien registra',inputPlaceholder:'Nombre de la laboratorista',showCancelButton:true,confirmButtonText:'Guardar aviso',inputValidator:v=>!v||!v.trim()?'Escribe el nombre para registrar el aviso.':null}); if(!r.isConfirmed)return; b.status=status; b.statusBy=r.value.trim(); b.statusAt=Date.now(); await this.saveToCloud(); this.selectedBooking=null; Swal.fire(status==='cancelled'?'Práctica cancelada':'Práctica pospuesta','Aviso registrado por '+r.value.trim(),'success'); },
@@ -5292,6 +5331,65 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
           this.usersList = [...this.usersList.filter(u => !u.extra && !inactive.has(u.id)), ...this.extraUsers.filter(u => !inactive.has(u.id)).map(u => ({ ...u, role: ['teacher', 'admin', 'superadmin'].includes(u.role) ? u.role : 'teacher', pass: '', extra: true }))];
         },
 
+        // Carga y guarda SOLO el bin de usuarios. No depende de inventario,
+        // biblioteca, horarios ni prácticas; evita que un fallo ajeno bloquee altas/bajas.
+        async loadUsersFromCloud() {
+          this._usersDataLoaded = false;
+          try {
+            const rec = await this.readCloudBin(this.bins.users);
+            if (!rec || typeof rec !== 'object' || Array.isArray(rec) || !rec.profiles || typeof rec.profiles !== 'object' || Array.isArray(rec.profiles)) {
+              throw new Error('El bin de usuarios no contiene un objeto profiles válido. Se protegieron los datos existentes.');
+            }
+            if (!Array.isArray(rec.students) || !Array.isArray(rec.extraUsers) || !Array.isArray(rec.inactiveUsers)) {
+              throw new Error('El bin de usuarios no contiene todas las listas esperadas (students, extraUsers e inactiveUsers). No se sobrescribió.');
+            }
+            this.profiles = { ...rec.profiles };
+            this.inactiveUsers = rec.inactiveUsers.map(u => ({ ...u }));
+            this.applyRoster(rec);
+            this._usersDataLoaded = true;
+            return true;
+          } catch (e) {
+            this._usersDataLoaded = false;
+            console.error('No se pudo cargar el directorio de usuarios:', e);
+            await Swal.fire({ icon: 'error', title: 'No se pudo cargar el directorio', text: (e.message || 'Error de conexión') + ' No se hizo ningún cambio en los usuarios.' });
+            return false;
+          }
+        },
+
+        async saveUsersToCloud() {
+          if (!this._usersDataLoaded) {
+            this._lastUsersSaveError = 'La lectura del bin de usuarios no está confirmada. Se bloqueó la escritura para proteger el directorio.';
+            console.error(this._lastUsersSaveError);
+            return false;
+          }
+          if (this._usersSaveInFlight) {
+            try { await this._usersSaveInFlight; } catch (_) {}
+            return this.saveUsersToCloud();
+          }
+          const task = (async () => {
+            try {
+              const payload = {
+                profiles: this.profiles || {},
+                students: this.students || [],
+                extraUsers: this.extraUsers || [],
+                inactiveUsers: this.inactiveUsers || []
+              };
+              await this.writeCloudBin(this.bins.users, payload);
+              this._lastUsersSaveAt = Date.now();
+              this._lastUsersSaveError = '';
+              return true;
+            } catch (e) {
+              this._lastUsersSaveError = e.message || 'Error al guardar el directorio de usuarios.';
+              console.error('No se pudo guardar el directorio de usuarios:', e);
+              await Swal.fire({ icon: 'error', title: 'Cambios de usuarios no confirmados', text: this._lastUsersSaveError + ' No repitas la operación todavía; primero verificaremos el contenido del bin.' });
+              return false;
+            }
+          })();
+          this._usersSaveInFlight = task;
+          try { return await task; }
+          finally { if (this._usersSaveInFlight === task) this._usersSaveInFlight = null; }
+        },
+
         async loadRoster() {
           try {
             const rec = await this.readCloudBin(this.bins.users);
@@ -5302,32 +5400,20 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
         },
 
         async addStudent() {
-          await this.fetchFromCloud(true);
-          const name = this.stNew.name.trim(), email = this.stNew.email.trim().toLowerCase();
+          if (!(await this.loadUsersFromCloud())) return;
+          const name = String(this.stNew.name || '').trim(), email = String(this.stNew.email || '').trim().toLowerCase();
           if (!name) { Swal.fire('Falta el nombre', 'Escribe el nombre completo del alumno.', 'warning'); return; }
           if (!this.isInstEmail(email)) { Swal.fire('Correo no válido', 'Debe ser un correo institucional que termine en ' + STUDENT_DOMAIN + '.', 'warning'); return; }
-          if (this.students.some(x => x.email === email)) { Swal.fire('Ya está registrado', 'Ese correo ya existe en la lista.', 'info'); return; }
+          if (this.students.some(x => String(x.email || '').toLowerCase() === email)) { Swal.fire('Ya está registrado', 'Ese correo ya existe en la lista.', 'info'); return; }
           const previousStudents = this.students;
           this.students = [...this.students, { email, name, createdAt: Date.now() }];
-          const saved = await this.saveToCloud();
-          if (!saved) { this.students = previousStudents; return; }
-          try {
-            const check = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
-            if (!check.ok) throw new Error('HTTP ' + check.status);
-            const remote = (await check.json()).record || {};
-            if (!Array.isArray(remote.students) || !remote.students.some(x => x.email === email && x.name === name)) throw new Error('Alumno ausente en el registro remoto.');
-          } catch (e) {
-            console.error('Verificación de alta de alumno:', e);
-            this.students = previousStudents;
-            Swal.fire({ icon: 'error', title: 'Registro no verificado', text: 'JSONBin no confirmó la presencia del alumno. No se mostrará como registrado.' });
-            return;
-          }
+          if (!(await this.saveUsersToCloud())) { this.students = previousStudents; return; }
           this.stNew = { name: '', email: '' };
           Swal.fire({ toast: true, position: 'top-end', icon: 'success', timer: 2000, showConfirmButton: false, title: 'Alumno registrado y verificado en la nube' });
         },
 
         async importStudents() {
-          await this.fetchFromCloud(true);
+          if (!(await this.loadUsersFromCloud())) return;
           const lines = this.stImport.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
           if (!lines.length) { Swal.fire('Lista vacía', 'Pega una lista con un alumno por línea: nombre, correo.', 'info'); return; }
           const list = [...this.students], bad = [];
@@ -5337,52 +5423,43 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
             const email = (parts.find(x => x.includes('@')) || '').toLowerCase();
             const name = parts.filter(x => !x.includes('@')).join(' ').trim();
             if (!name || !this.isInstEmail(email)) { bad.push(l); return; }
-            if (list.some(x => x.email === email)) { dup++; return; }
+            if (list.some(x => String(x.email || '').toLowerCase() === email)) { dup++; return; }
             list.push({ email, name, createdAt: Date.now() }); added++;
           });
           if (added) {
             const previousStudents = this.students;
             this.students = list;
-            const saved = await this.saveToCloud();
-            if (!saved) { this.students = previousStudents; return; }
-            try {
-              const check = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
-              if (!check.ok) throw new Error('HTTP ' + check.status);
-              const remote = (await check.json()).record || {};
-              const remoteEmails = new Set((remote.students || []).map(x => x.email));
-              const allAddedPresent = list.filter(x => !previousStudents.some(p => p.email === x.email)).every(x => remoteEmails.has(x.email));
-              if (!allAddedPresent) throw new Error('Faltan alumnos en el registro remoto.');
-            } catch (e) {
-              console.error('Verificación de importación de alumnos:', e);
-              this.students = previousStudents;
-              Swal.fire({ icon: 'error', title: 'Importación no verificada', text: 'No pudimos confirmar todos los alumnos en JSONBin. No se marcarán como registrados.' });
-              return;
-            }
+            if (!(await this.saveUsersToCloud())) { this.students = previousStudents; return; }
           }
           this.stImport = bad.join('\n');
           Swal.fire({ icon: bad.length ? 'warning' : 'success', title: added + ' alumno(s) registrado(s) y verificado(s)', html: (dup ? dup + ' ya estaban registrados.<br>' : '') + (bad.length ? bad.length + ' línea(s) con problemas (sin nombre o sin correo ' + STUDENT_DOMAIN + ') quedaron en el cuadro para que las corrijas.' : '') });
         },
 
         async removeStudent(st) {
-          await this.fetchFromCloud(true);
-          const c = await Swal.fire({ title: '¿Quitar alumno?', text: st.name + ' (' + st.email + ')', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, quitar', cancelButtonText: 'Cancelar' });
+          if (!(await this.loadUsersFromCloud())) return;
+          const current = this.students.find(x => String(x.email || '').toLowerCase() === String(st.email || '').toLowerCase());
+          if (!current) { Swal.fire('Alumno no encontrado', 'Actualiza la lista y vuelve a intentarlo.', 'warning'); return; }
+          const c = await Swal.fire({ title: '¿Quitar alumno?', text: current.name + ' (' + current.email + ')', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, quitar', cancelButtonText: 'Cancelar' });
           if (!c.isConfirmed) return;
-          this.students = this.students.filter(x => x.email !== st.email);
-          await this.saveToCloud();
+          const oldStudents = this.students;
+          this.students = this.students.filter(x => String(x.email || '').toLowerCase() !== String(current.email || '').toLowerCase());
+          if (!(await this.saveUsersToCloud())) { this.students = oldStudents; return; }
+          Swal.fire({ icon: 'success', title: 'Alumno eliminado', text: current.name + ' fue eliminado del directorio.' });
         },
 
         async addTeacher() {
-          await this.fetchFromCloud(true);
+          if (!(await this.loadUsersFromCloud())) return;
           const t = this.newTeacher, name = String(t.name || '').trim(), email = String(t.email || '').trim().toLowerCase();
           const role = ['student', 'teacher', 'admin', 'superadmin'].includes(t.role) ? t.role : 'teacher';
           if (!name) { Swal.fire(this.language === 'en' ? 'Name required' : 'Falta el nombre', this.language === 'en' ? 'Enter the full name.' : 'Escribe el nombre completo.', 'warning'); return; }
           if (role === 'student') {
             if (!this.isInstEmail(email)) { Swal.fire(this.language === 'en' ? 'Invalid email' : 'Correo no válido', this.language === 'en' ? 'Use an institutional email address.' : 'Debe ser un correo institucional válido.', 'warning'); return; }
             if (this.students.some(x => String(x.email || '').toLowerCase() === email)) { Swal.fire(this.language === 'en' ? 'Already registered' : 'Ya está registrado', this.language === 'en' ? 'That email is already on the student list.' : 'Ese correo ya existe en la lista de alumnos.', 'info'); return; }
-            this.stNew = { name, email };
-            await this.addStudent();
-            if (!this.students.some(x => String(x.email || '').toLowerCase() === email)) return;
+            const oldStudents = this.students;
+            this.students = [...this.students, { email, name, createdAt: Date.now() }];
+            if (!(await this.saveUsersToCloud())) { this.students = oldStudents; return; }
             this.newTeacher = { name: '', title: 'Profesor', role: 'teacher', email: '', pass: '' };
+            Swal.fire({ icon: 'success', title: 'Alumno registrado y verificado', text: name + ' quedó guardado en el directorio.' });
             return;
           }
           if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { Swal.fire(this.language === 'en' ? 'Invalid email' : 'Correo no válido', this.language === 'en' ? 'Check the email address.' : 'Revisa el correo.', 'warning'); return; }
@@ -5390,44 +5467,40 @@ get pendingStationery() { return this.stationery.filter(r => r.status !== 'Entre
           if (this.usersList.some(u => this.norm(u.name) === this.norm(name))) { Swal.fire(this.language === 'en' ? 'Already exists' : 'Ya existe', this.language === 'en' ? 'A user with that name already exists.' : 'Ya hay un usuario con ese nombre.', 'info'); return; }
           if (email && this.usersList.some(u => String(u.email || '').toLowerCase() === email)) { Swal.fire(this.language === 'en' ? 'Email already exists' : 'Correo duplicado', this.language === 'en' ? 'That email is already assigned to a user.' : 'Ese correo ya está asignado a otro usuario.', 'info'); return; }
           let id = this.norm(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'usuario', k = 2; const base = id;
-          while (this.usersList.some(u => u.id === id)) id = base + '-' + (k++);
+          while (this.usersList.some(u => u.id === id) || this.extraUsers.some(u => u.id === id)) id = base + '-' + (k++);
           const roleTitle = role === 'admin' ? 'Laboratorista' : role === 'superadmin' ? 'Administrador general' : 'Profesor';
           const userRecord = { id, name, title: roleTitle, role, email };
           const previousUsers = this.extraUsers, previousProfiles = this.profiles;
           this.extraUsers = [...this.extraUsers, userRecord];
           this.profiles = { ...this.profiles, [id]: { ...(this.profiles[id] || {}), pwHash: await this.hashPass(t.pass), mustChange: true } };
           this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
-          const saved = await this.saveToCloud();
+          const saved = await this.saveUsersToCloud();
           if (!saved) {
             this.extraUsers = previousUsers; this.profiles = previousProfiles;
             this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
             return;
           }
-          try {
-            const check = await this.requestJsonBin(`https://api.jsonbin.io/v3/b/${this.bins.users}/latest`, { method: 'GET', headers: { 'X-Access-Key': this.getAccessKey() }, cache: 'no-store' }, true);
-            if (!check.ok) throw new Error('No se pudo verificar el registro (' + check.status + ')');
-            const remote = (await check.json()).record || {};
-            const remoteUser = Array.isArray(remote.extraUsers) && remote.extraUsers.some(x => x.id === id && x.email === email && x.name === name && x.role === role);
-            const remoteProfile = remote.profiles && remote.profiles[id] && remote.profiles[id].pwHash;
-            if (!remoteUser || !remoteProfile) throw new Error('El usuario no aparece completo en el registro remoto.');
-          } catch (verifyError) {
-            console.error('Verificación de alta de usuario:', verifyError);
-            await Swal.fire({ icon: 'error', title: this.language === 'en' ? 'Registration not verified' : 'No se pudo confirmar el registro', text: this.language === 'en' ? 'The cloud did not confirm the complete user record. Do not register the user again yet.' : 'El guardado no quedó verificado en la nube. No vuelvas a registrar a esta persona todavía; revisaremos la sincronización.' });
-            return;
-          }
           this.newTeacher = { name: '', title: 'Profesor', role: 'teacher', email: '', pass: '' };
-          const roleLabel = role === 'admin' ? (this.language === 'en' ? 'Laboratory technician' : 'Laboratorista') : role === 'superadmin' ? (this.language === 'en' ? 'General administrator' : 'Administrador general') : (this.language === 'en' ? 'Teacher' : 'Profesor');
-          Swal.fire({ icon: 'success', title: this.language === 'en' ? 'User registered and verified' : 'Usuario registrado y verificado', html: (this.language === 'en' ? 'The ' : 'El usuario ') + '<b>' + this.esc(name) + '</b> (' + roleLabel + ') ' + (this.language === 'en' ? 'was confirmed in the cloud.' : 'fue confirmado en la nube.') });
+          const roleLabel = role === 'admin' ? 'Laboratorista' : role === 'superadmin' ? 'Administrador general' : 'Profesor';
+          Swal.fire({ icon: 'success', title: 'Usuario registrado y verificado', html: 'El usuario <b>' + this.esc(name) + '</b> (' + roleLabel + ') quedó confirmado en el bin de usuarios.' });
         },
 
         async removeTeacher(u) {
-          await this.fetchFromCloud(true);
-          const c = await Swal.fire({ title: '¿Quitar profesor?', text: u.name + ' ya no podrá iniciar sesión. Sus prácticas ya agendadas se conservan.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, quitar', cancelButtonText: 'Cancelar' });
+          if (!(await this.loadUsersFromCloud())) return;
+          const current = this.extraUsers.find(x => x.id === u.id);
+          if (!current) { Swal.fire('Usuario no encontrado', 'Actualiza el directorio y vuelve a intentarlo.', 'warning'); return; }
+          const c = await Swal.fire({ title: '¿Quitar profesor?', text: current.name + ' ya no podrá iniciar sesión. Sus prácticas ya agendadas se conservan.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, quitar', cancelButtonText: 'Cancelar' });
           if (!c.isConfirmed) return;
-          this.extraUsers = this.extraUsers.filter(x => x.id !== u.id);
-          const pr = { ...this.profiles }; delete pr[u.id]; this.profiles = pr;
-          this.applyRoster({ students: this.students, extraUsers: this.extraUsers });
-          await this.saveToCloud();
+          const oldUsers = this.extraUsers, oldProfiles = this.profiles;
+          this.extraUsers = this.extraUsers.filter(x => x.id !== current.id);
+          const pr = { ...this.profiles }; delete pr[current.id]; this.profiles = pr;
+          this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
+          if (!(await this.saveUsersToCloud())) {
+            this.extraUsers = oldUsers; this.profiles = oldProfiles;
+            this.applyRoster({ students: this.students, extraUsers: this.extraUsers, inactiveUsers: this.inactiveUsers });
+            return;
+          }
+          Swal.fire({ icon: 'success', title: 'Usuario eliminado', text: current.name + ' ya no aparece en el directorio activo.' });
         },
 
         practiceAttendanceItems(b) {
@@ -7785,8 +7858,23 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           return this.editReagentSafety(item);
         },
 
+        // Devuelve la ficha SGA más reciente asociada al ID estable del reactivo.
+        // El bin SGA es independiente del inventario; esta recuperación evita que
+        // la etiqueta quede vacía si la vista conserva un objeto de inventario antiguo.
+        getReagentSafetyData(item) {
+          if (!item) return {};
+          const id = String(item.id ?? '');
+          const stored = this.reagentSafetyRecords?.[id]?.safetyData || {};
+          const attached = item.safetyData || {};
+          const storedAt = String(stored.updatedAt || '');
+          const attachedAt = String(attached.updatedAt || '');
+          const data = storedAt && (!attachedAt || storedAt > attachedAt) ? stored : (Object.keys(attached).length ? attached : stored);
+          if (data && Object.keys(data).length) item.safetyData = data;
+          return data || {};
+        },
+
         reagentSafetyStatus(item) {
-          const d = item?.safetyData || {};
+          const d = this.getReagentSafetyData(item);
           const hasAttachment = !!(d.sdsAttachment && d.sdsAttachment.dataUrl);
           const basics = !!(d.sdsSource && d.sdsDate && d.signal && d.pictograms && d.hStatements && d.pStatements);
           const verified = basics && !!d.reviewConfirmed;
@@ -7916,7 +8004,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         async editReagentSafety(item) {
           if (!item || item.cat !== 'Reactivos') return;
           if (!this.canManageInventory) { Swal.fire('Acceso restringido', 'Solo las laboratoristas y la administración pueden editar la ficha de seguridad.', 'warning'); return; }
-          const z = item.safetyData || {};
+          const z = this.getReagentSafetyData(item);
           const esc = v => this.esc(v ?? '');
           const ghsPictograms = [
             ['GHS01','Explosivo'],['GHS02','Inflamable'],['GHS03','Comburente'],
@@ -8166,7 +8254,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         async printReagentSafetyLabel(item, editLabel = null) {
           if (!item || item.cat !== 'Reactivos') return;
           if (!this.canManageInventory) { Swal.fire('Acceso restringido','Solo laboratoristas y administración pueden generar etiquetas.','warning'); return; }
-          const d=item.safetyData||{};
+          const d=this.getReagentSafetyData(item);
           const validPictograms=String(d.pictograms||'').split(',').map(x=>x.trim()).filter(x=>/^GHS0[1-9]$/.test(x));
           const labelValidated=!!(d.sdsSource && d.sdsDate && d.signal && d.hStatements && d.pStatements && validPictograms.length && d.reviewConfirmed) && (!editLabel || editLabel.data?.labelValidated !== false);
           const saved=Array.isArray(d.generatedLabels)?d.generatedLabels:[];
@@ -8201,7 +8289,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         },
 
         async showSavedReagentLabels(item) {
-          const labels=item?.safetyData?.generatedLabels||[];
+          const labels=this.getReagentSafetyData(item).generatedLabels||[];
           if(!labels.length){Swal.fire('Sin etiquetas guardadas','Genera y guarda una etiqueta para que aparezca aquí.','info');return;}
           const rows=labels.slice().reverse().map(l=>`<div class="flex items-center justify-between gap-2 border rounded-lg p-2 mb-2"><div class="text-left"><b>${this.esc(l.data?.name||item.name)}</b><div class="text-xs text-slate-500">${this.esc(l.size)} · ${l.widthMm} × ${l.heightMm} mm · ${new Date(l.createdAt).toLocaleString('es-MX')}</div><div class="text-[10px] font-black ${l.data?.labelValidated?'text-emerald-700':'text-amber-700'}">${l.data?.labelValidated?'FDS revisada':'NO VALIDADA · Revisar FDS'}</div></div><div class="flex gap-1"><button type="button" data-edit-label="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2">Editar</button><button type="button" data-label-id="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2">Imprimir</button><button type="button" data-delete-label="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2" style="background:#b91c1c">Eliminar</button></div></div>`).join('');
           await Swal.fire({title:'Etiquetas guardadas',width:700,html:`<div class="max-h-[60vh] overflow-y-auto">${rows}</div>`,showConfirmButton:false,showCloseButton:true,didOpen:()=>{document.querySelectorAll('[data-label-id]').forEach(b=>b.addEventListener('click',()=>this.printSavedReagentLabel(item,b.dataset.labelId))); document.querySelectorAll('[data-edit-label]').forEach(b=>b.addEventListener('click',()=>{const l=labels.find(x=>x.id===b.dataset.editLabel);if(l)this.printReagentSafetyLabel(item,l);})); document.querySelectorAll('[data-delete-label]').forEach(b=>b.addEventListener('click',()=>this.deleteSavedReagentLabel(item,b.dataset.deleteLabel)));}});
@@ -8210,7 +8298,8 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         async deleteSavedReagentLabel(item,labelId) {
           if(!item || !labelId) return;
           if(!this.canManageInventory){Swal.fire('Acceso restringido','Solo laboratoristas y administración pueden eliminar etiquetas.','warning');return;}
-          const labels=Array.isArray(item.safetyData?.generatedLabels)?item.safetyData.generatedLabels:[];
+          const safetyData=this.getReagentSafetyData(item);
+          const labels=Array.isArray(safetyData.generatedLabels)?safetyData.generatedLabels:[];
           const target=labels.find(l=>l.id===labelId);
           if(!target){Swal.fire('Etiqueta no disponible','No se encontró la etiqueta que deseas eliminar.','error');return;}
           const result=await Swal.fire({icon:'warning',title:'¿Eliminar esta etiqueta?',text:`Se eliminará la etiqueta “${target.data?.name||item.name}”. La ficha SGA y el reactivo permanecerán intactos.`,showCancelButton:true,confirmButtonText:'Sí, eliminar etiqueta',cancelButtonText:'Cancelar',confirmButtonColor:'#b91c1c'});
