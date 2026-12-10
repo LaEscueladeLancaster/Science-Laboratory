@@ -4733,18 +4733,20 @@ function appData() {
 
         materialAllocationInfo(item) {
           const rows = Array.isArray(item.allocations) ? item.allocations : [];
-          const requested = Number(item.quantity) || 0;
+          const requestedPerTeam = Number(item.quantity) || 0;
+          const multiplier = item.perTeam ? this.teamsOf(this.formData) : 1;
+          const requestedTotal = requestedPerTeam * multiplier;
           const assigned = rows.reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
           const missing = rows.some(a => !a.invId || !(Number(a.quantity) > 0));
-          const multiplier = item.perTeam ? this.teamsOf(this.formData) : 1;
+          // Las variantes distribuyen la cantidad TOTAL calculada, no una cantidad por equipo.
           const shortStock = rows.some(a => {
             if (!a.invId || !(Number(a.quantity) > 0)) return false;
             const available = this.availFor(a.invId, this.formData.date, this.formData.startPeriod, this.formData.durationPeriods, this.editingBookingId);
-            return Number(a.quantity) * multiplier > available;
+            return Number(a.quantity) > available;
           });
-          const complete = rows.length > 0 && !missing && Math.abs(assigned - requested) < 0.0001;
+          const complete = rows.length > 0 && !missing && Math.abs(assigned - requestedTotal) < 0.0001;
           const ok = complete && !shortStock;
-          let text = 'Asignado: ' + assigned + ' de ' + requested + (item.perTeam ? ' por equipo' : '');
+          let text = 'Asignado: ' + assigned + ' de ' + requestedTotal + ' total' + (item.perTeam ? ' (' + requestedPerTeam + ' por equipo × ' + multiplier + ' equipos)' : '');
           if (shortStock) text += ' · ⚠ una o más variantes no tienen existencias suficientes';
           else if (ok) text += ' · distribución completa';
           else text += ' · ajusta cantidades y variantes para completar la solicitud';
@@ -6198,7 +6200,11 @@ cfgApplyPreset(c, p) {
         },
 
         teamsOf(b) {
-          return (b && (b.groupFormat === 'Equipos' || b.groupFormat === 'Equipos de 3-4')) ? (parseInt(b.teamsCount) || 1) : 1;
+          // El número de equipos capturado es la fuente del multiplicador.
+          // No depender de groupFormat evita perder el cálculo en prácticas
+          // guardadas desde sesiones adicionales o registros heredados.
+          const count = Number.parseInt(b?.teamsCount, 10);
+          return Number.isFinite(count) && count > 0 ? count : 1;
         },
 
         // Cuánto reactivo del inventario hay que usar para una fila de "Reactivos y soluciones"
@@ -7826,7 +7832,8 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           (mats || []).forEach(m => {
             const multiplier = m.perTeam ? Math.max(1, parseInt(teams) || 1) : 1;
             if (Array.isArray(m.allocations) && m.allocations.length) {
-              m.allocations.forEach(a => { const q = (parseFloat(a.quantity) || 0) * multiplier; if (a.invId && q > 0) u[a.invId] = (u[a.invId] || 0) + q; });
+              // Las cantidades asignadas a variantes ya son totales; no volver a multiplicarlas por equipos.
+              m.allocations.forEach(a => { const q = (parseFloat(a.quantity) || 0); if (a.invId && q > 0) u[a.invId] = (u[a.invId] || 0) + q; });
             } else {
               const q = (parseFloat(m.quantity) || 0) * multiplier;
               if (m.invId && q > 0) u[m.invId] = (u[m.invId] || 0) + q;
