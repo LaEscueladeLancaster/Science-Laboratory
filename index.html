@@ -4214,6 +4214,9 @@ function appData() {
               const practiceDataMigrated = practicesRec.practiceDataMigrated === true;
               const legacyBookings = Array.isArray(legacyMain.bookings) ? legacyMain.bookings : [];
               const currentBookings = Array.isArray(practicesRec.bookings) ? practicesRec.bookings : [];
+              // Debe vivir en el alcance del bloque try porque también se usa
+              // más abajo al confirmar una recuperación histórica pendiente.
+              let mergedBookings = currentBookings;
               let practiceSource;
               if (practiceDataMigrated) {
                 if (!Array.isArray(practicesRec.bookings)) {
@@ -4229,7 +4232,7 @@ function appData() {
                 // La usuaria acepta que reaparezcan registros eliminados deliberadamente.
                 // Si el bin histórico no se pudo leer, se conserva intacto el bin vigente
                 // y no se marca ninguna recuperación pendiente.
-                const mergedBookings = reads[0].status === 'fulfilled'
+                mergedBookings = reads[0].status === 'fulfilled'
                   ? this.mergeCloudRecords(legacyBookings, currentBookings)
                   : currentBookings;
                 const currentStationery = Array.isArray(practicesRec.stationery) ? practicesRec.stationery : [];
