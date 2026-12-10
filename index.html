@@ -2519,9 +2519,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                   <i class="ph ph-list-plus text-brand-600 text-xl"></i>
                   <span>Material General y Equipo</span>
                 </label>
-                <button type="button" @click="addMaterialRow()" class="text-base font-bold text-slate-700 hover:bg-slate-200 bg-white border border-slate-300 px-3 py-1 rounded-md transition flex items-center gap-1">
-                  <i class="ph ph-plus-bold"></i> Agregar
-                </button>
+
               </div>
 
               <div class="flex flex-wrap items-center gap-2"><label class="text-xs font-bold text-slate-600">Sección</label><select x-model="formData.materialFamily" class="text-sm px-2 py-1.5 border border-slate-300 rounded-lg bg-white"><option value="Todas">Todas las familias</option><template x-for="f in materialFamilies" :key="f"><option :value="f" x-text="f"></option></template></select><span class="text-xs text-slate-500">El profesor solicita el material genérico; la laboratorista asigna la pieza o marca disponible.</span></div>
@@ -2535,10 +2533,16 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                       <button type="button" @click="removeMaterialRow(index)" class="text-slate-400 hover:text-rose-600 p-1 rounded-lg"><i class="ph ph-trash text-xl"></i></button>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2 text-xs"><span class="text-slate-500" x-text="materialFamilyOfName(item.name) + (item.perTeam && formData.groupFormat === 'Equipos' ? ' · Total estimado: ' + ((Number(item.quantity)||0) * teamsOf(formData)) : '')"></span><span x-show="item.invId" class="font-bold" :class="rowInfo(item, 'quantity').bad ? 'text-rose-600' : 'text-emerald-700'" x-text="rowInfo(item, 'quantity').text"></span></div>
-                    <div x-show="canManageInventory" class="flex flex-wrap items-center gap-2 border-t border-dashed border-slate-200 pt-2"><label class="text-xs font-bold text-brand-800">Asignar variante / ubicación:</label><select :value="item.invId || item.slideCatalogId || ''" @change="assignMaterialVariant(item, $event.target.value)" class="flex-1 min-w-[220px] text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Pendiente de asignación</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select></div>
+                    <div x-show="canManageInventory" class="border-t border-dashed border-slate-200 pt-2 space-y-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2"><label class="text-xs font-bold text-brand-800">Distribuir entre marcas, modelos o ubicaciones:</label><button type="button" @click="addMaterialAllocation(item)" class="text-xs font-bold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg px-3 py-1.5 hover:bg-brand-100"><i class="ph ph-plus-bold"></i> Agregar variante</button></div>
+                      <template x-for="(allocation, ai) in (item.allocations || [])" :key="ai"><div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_110px_auto] gap-2 items-center"><select :value="allocation.invId || ''" @change="assignMaterialAllocation(item, ai, $event.target.value)" class="min-w-0 text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Seleccionar variante del inventario</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select><input type="number" min="0" step="any" x-model="allocation.quantity" placeholder="Cantidad" class="w-full text-xs px-2 py-2 border border-slate-300 rounded-lg"><button type="button" @click="item.allocations.splice(ai,1)" class="text-rose-600 p-1" title="Quitar variante"><i class="ph ph-trash text-lg"></i></button></div></template>
+                      <p x-show="item.allocations?.length" class="text-xs" :class="materialAllocationInfo(item).ok ? 'text-emerald-700' : 'text-amber-700'" x-text="materialAllocationInfo(item).text"></p>
+                      <div x-show="!item.allocations?.length" class="flex flex-wrap items-center gap-2"><span class="text-xs text-slate-500">O asigna una sola variante:</span><select :value="item.invId || item.slideCatalogId || ''" @change="assignMaterialVariant(item, $event.target.value)" class="flex-1 min-w-[220px] text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Pendiente de asignación</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select></div>
+                    </div>
                   </div>
                 </template>
               </div>
+              <div class="flex justify-end pt-2 border-t border-slate-200"><button type="button" @click="addMaterialRow()" class="text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 px-4 py-2 rounded-lg transition flex items-center gap-2"><i class="ph ph-plus-bold"></i> Agregar material</button></div>
             </div>
 
             <div class="border border-amber-200 rounded-xl p-4 bg-amber-50/60 space-y-2">
@@ -4708,7 +4712,40 @@ function appData() {
         },
 
         addMaterialRow() {
-          this.formData.materialsList.push({ name: '', quantity: '', perTeam: true });
+          this.formData.materialsList.push({ name: '', quantity: '', perTeam: true, allocations: [] });
+        },
+
+        addMaterialAllocation(item) {
+          if (!Array.isArray(item.allocations)) item.allocations = [];
+          item.allocations.push({ invId: '', quantity: '' });
+          item.invId = ''; item.slideCatalogId = ''; item.assignedVariant = '';
+        },
+
+        assignMaterialAllocation(item, index, id) {
+          if (!Array.isArray(item.allocations)) item.allocations = [];
+          const allocation = item.allocations[index];
+          if (allocation) allocation.invId = id || '';
+          item.invId = ''; item.slideCatalogId = ''; item.assignedVariant = '';
+        },
+
+        materialAllocationInfo(item) {
+          const rows = Array.isArray(item.allocations) ? item.allocations : [];
+          const requested = Number(item.quantity) || 0;
+          const assigned = rows.reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
+          const missing = rows.some(a => !a.invId || !(Number(a.quantity) > 0));
+          const multiplier = item.perTeam ? this.teamsOf(this.formData) : 1;
+          const shortStock = rows.some(a => {
+            if (!a.invId || !(Number(a.quantity) > 0)) return false;
+            const available = this.availFor(a.invId, this.formData.date, this.formData.startPeriod, this.formData.durationPeriods, this.editingBookingId);
+            return Number(a.quantity) * multiplier > available;
+          });
+          const complete = rows.length > 0 && !missing && Math.abs(assigned - requested) < 0.0001;
+          const ok = complete && !shortStock;
+          let text = 'Asignado: ' + assigned + ' de ' + requested + (item.perTeam ? ' por equipo' : '');
+          if (shortStock) text += ' · ⚠ una o más variantes no tienen existencias suficientes';
+          else if (ok) text += ' · distribución completa';
+          else text += ' · ajusta cantidades y variantes para completar la solicitud';
+          return { ok, text };
         },
 
         removeMaterialRow(index) {
@@ -7646,6 +7683,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           const exact = this.inventoryVariantsFor(item.name);
           if (item.invId && !exact.some(v => v.id === item.invId)) item.invId = '';
           if (item.slideCatalogId && !this.inventoryVariantsFor(item.name).some(v => v.id === item.slideCatalogId)) item.slideCatalogId = '';
+          if (Array.isArray(item.allocations)) item.allocations.forEach(a => { if (a.invId && !this.inventoryVariantsFor(item.name).some(v => v.id === a.invId)) a.invId = ''; });
           item.baseKey = this.asciiF(this.materialBaseName({name:item.name}).toLowerCase());
           if (item.perTeam === undefined) item.perTeam = true;
         },
@@ -7782,7 +7820,15 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         // Cantidades solicitadas por artículo del inventario (materiales + reactivos)
         invUsage(mats, reags, teams) {
           const u = {};
-          (mats || []).forEach(m => { const q = (parseFloat(m.quantity) || 0) * (m.perTeam ? Math.max(1, parseInt(teams) || 1) : 1); if (m.invId && q > 0) u[m.invId] = (u[m.invId] || 0) + q; });
+          (mats || []).forEach(m => {
+            const multiplier = m.perTeam ? Math.max(1, parseInt(teams) || 1) : 1;
+            if (Array.isArray(m.allocations) && m.allocations.length) {
+              m.allocations.forEach(a => { const q = (parseFloat(a.quantity) || 0) * multiplier; if (a.invId && q > 0) u[a.invId] = (u[a.invId] || 0) + q; });
+            } else {
+              const q = (parseFloat(m.quantity) || 0) * multiplier;
+              if (m.invId && q > 0) u[m.invId] = (u[m.invId] || 0) + q;
+            }
+          });
           (reags || []).forEach(m => { if (!m.invId) return; const n = this.reagentNeed(m, teams); if (n.ok && n.qty > 0) u[m.invId] = Math.round(((u[m.invId] || 0) + n.qty) * 1000) / 1000; });
           return u;
         },
