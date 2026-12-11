@@ -8014,11 +8014,25 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           return data || {};
         },
 
+        isReagentSafetyReviewed(data) {
+          const d = data || {};
+          const pictograms = Array.isArray(d.pictograms) ? d.pictograms.map(String) : String(d.pictograms || '').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+          const hasValidPictogram = pictograms.some(code => /^GHS0[1-9]$/.test(code));
+          return !!(String(d.sdsSource || '').trim() && String(d.sdsDate || '').trim() && String(d.signal || '').trim() && hasValidPictogram && String(d.hStatements || '').trim() && String(d.pStatements || '').trim() && d.reviewConfirmed === true);
+        },
+
+        isSavedLabelValidated(item, label) {
+          const d = this.getReagentSafetyData(item) || {};
+          const ld = label?.data || {};
+          if (!this.isReagentSafetyReviewed(d)) return false;
+          const norm = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+          return norm(ld.signal) === norm(d.signal) && norm(ld.pictograms) === norm(d.pictograms) && norm(ld.hStatements) === norm(d.hStatements) && norm(ld.pStatements) === norm(d.pStatements);
+        },
+
         reagentSafetyStatus(item) {
           const d = this.getReagentSafetyData(item);
           const hasAttachment = !!(d.sdsAttachment && d.sdsAttachment.dataUrl);
-          const basics = !!(d.sdsSource && d.sdsDate && d.signal && d.pictograms && d.hStatements && d.pStatements);
-          const verified = basics && !!d.reviewConfirmed;
+          const verified = this.isReagentSafetyReviewed(d);
           if (verified) return { key:'validated', label: hasAttachment ? 'Ficha validada · FDS adjunta' : 'Ficha validada · FDS referenciada', class:'text-emerald-700' };
           if (d.sdsSource || d.sdsAttachment || d.signal || d.hStatements || d.pStatements) return { key:'incomplete', label: hasAttachment ? 'Ficha incompleta · FDS adjunta' : 'Ficha incompleta', class:'text-amber-700' };
           return { key:'pending', label:'Pendiente de crear', class:'text-rose-700' };
@@ -8409,7 +8423,10 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           if (!this.canManageInventory) { Swal.fire('Acceso restringido','Solo laboratoristas y administración pueden generar etiquetas.','warning'); return; }
           const d=this.getReagentSafetyData(item);
           const validPictograms=String(d.pictograms||'').split(',').map(x=>x.trim()).filter(x=>/^GHS0[1-9]$/.test(x));
-          const labelValidated=!!(d.sdsSource && d.sdsDate && d.signal && d.hStatements && d.pStatements && validPictograms.length && d.reviewConfirmed) && (!editLabel || editLabel.data?.labelValidated !== false);
+          // La validación depende de la ficha FDS vigente y de que los datos
+          // impresos coincidan con ella; un estado antiguo NO VALIDADA no bloquea
+          // una etiqueta cuando la ficha ya fue revisada posteriormente.
+          const labelValidated=this.isReagentSafetyReviewed(d) && validPictograms.length > 0;
           const saved=Array.isArray(d.generatedLabels)?d.generatedLabels:[];
           const esc=v=>this.esc(v??'');
           const base=editLabel?.data||{}; const initial={name:base.name||item.name,formula:base.formula||d.formula||item.formula||'',cas:base.cas||d.cas||item.cas||'',signal:base.signal??d.signal??'', pictograms:base.pictograms??d.pictograms??'',hStatements:base.hStatements??d.hStatements??'',pStatements:base.pStatements??d.pStatements??'',concentration:base.concentration||d.concentration||'',location:base.location||item.loc||'',sdsSource:d.sdsSource,sdsDate:d.sdsDate||'',emergencyContact:base.emergencyContact||d.emergencyContact||'',size:editLabel?.size||'medium'};
@@ -8444,7 +8461,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         async showSavedReagentLabels(item) {
           const labels=this.getReagentSafetyData(item).generatedLabels||[];
           if(!labels.length){Swal.fire('Sin etiquetas guardadas','Genera y guarda una etiqueta para que aparezca aquí.','info');return;}
-          const rows=labels.slice().reverse().map(l=>`<div class="flex items-center justify-between gap-2 border rounded-lg p-2 mb-2"><div class="text-left"><b>${this.esc(l.data?.name||item.name)}</b><div class="text-xs text-slate-500">${this.esc(l.size)} · ${l.widthMm} × ${l.heightMm} mm · ${new Date(l.createdAt).toLocaleString('es-MX')}</div><div class="text-[10px] font-black ${l.data?.labelValidated?'text-emerald-700':'text-amber-700'}">${l.data?.labelValidated?'FDS revisada':'NO VALIDADA · Revisar FDS'}</div></div><div class="flex gap-1"><button type="button" data-edit-label="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2">Editar</button><button type="button" data-label-id="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2">Imprimir</button><button type="button" data-delete-label="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2" style="background:#b91c1c">Eliminar</button></div></div>`).join('');
+          const rows=labels.slice().reverse().map(l=>{const validated=this.isSavedLabelValidated(item,l);return `<div class="flex items-center justify-between gap-2 border rounded-lg p-2 mb-2"><div class="text-left"><b>${this.esc(l.data?.name||item.name)}</b><div class="text-xs text-slate-500">${this.esc(l.size)} · ${l.widthMm} × ${l.heightMm} mm · ${new Date(l.createdAt).toLocaleString('es-MX')}</div><div class="text-[10px] font-black ${validated?'text-emerald-700':'text-amber-700'}">${validated?'FDS revisada · Etiqueta validada':'NO VALIDADA · Revisar FDS o actualizar datos'}</div></div><div class="flex gap-1"><button type="button" data-edit-label="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2">Editar</button><button type="button" data-label-id="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2">Imprimir</button><button type="button" data-delete-label="${this.esc(l.id)}" class="swal2-styled !m-0 !px-3 !py-2" style="background:#b91c1c">Eliminar</button></div></div>`;}).join('');
           await Swal.fire({title:'Etiquetas guardadas',width:700,html:`<div class="max-h-[60vh] overflow-y-auto">${rows}</div>`,showConfirmButton:false,showCloseButton:true,didOpen:()=>{document.querySelectorAll('[data-label-id]').forEach(b=>b.addEventListener('click',()=>this.printSavedReagentLabel(item,b.dataset.labelId))); document.querySelectorAll('[data-edit-label]').forEach(b=>b.addEventListener('click',()=>{const l=labels.find(x=>x.id===b.dataset.editLabel);if(l)this.printReagentSafetyLabel(item,l);})); document.querySelectorAll('[data-delete-label]').forEach(b=>b.addEventListener('click',()=>this.deleteSavedReagentLabel(item,b.dataset.deleteLabel)));}});
         },
 
@@ -8467,7 +8484,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         printSavedReagentLabel(item,labelId) {
           const label=(item?.safetyData?.generatedLabels||[]).find(x=>x.id===labelId);
           if(!label){Swal.fire('Etiqueta no disponible','No se encontró la etiqueta guardada.','error');return;}
-          const svg=this.reagentLabelSvg(item,label.data||{},label.size||'medium');
+          const svg=this.reagentLabelSvg(item,{...(label.data||{}),labelValidated:this.isSavedLabelValidated(item,label)},label.size||'medium');
           const actualH=Number(svg.match(/height="([0-9.]+)mm"/)?.[1])||label.heightMm||60;
           const actualW=Number(svg.match(/width=\"([0-9.]+)mm\"/)?.[1])||label.widthMm||100;
           this.openReagentLabelsPrintDocument([{svg,widthMm:actualW,heightMm:actualH,name:label.data?.name||item.name}],'Etiqueta SGA');
