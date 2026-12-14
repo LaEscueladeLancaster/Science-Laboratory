@@ -2131,7 +2131,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
           <div class="flex items-center justify-between gap-3 sticky top-0 z-10 bg-white/95 backdrop-blur py-2 -mt-2 border-b border-slate-100"><div><div class="text-xs uppercase tracking-wider font-black text-rose-700">Editor de plantilla</div><h3 class="text-xl font-black" x-text="templateDraft.id ? 'Editar práctica precargada' : 'Crear práctica precargada'"></h3><p class="text-xs text-slate-500">Cada material debe apuntar a un artículo del inventario para reservar equipo o registrar consumo.</p></div><button type="button" @click="isTemplateEditorOpen=false" class="h-9 w-9 rounded-lg bg-slate-100 text-slate-600 hover:bg-rose-100 hover:text-rose-700" aria-label="Cerrar">✕</button></div>
           <div class="grid grid-cols-1 sm:grid-cols-4 gap-3"><label class="sm:col-span-2 text-sm font-bold">Título<input x-model="templateDraft.name" class="mt-1 w-full px-3 py-2 border rounded-lg" placeholder="Nombre de la práctica"></label><label class="text-sm font-bold">Materia<select x-model="templateDraft.subject" class="mt-1 w-full px-3 py-2 border rounded-lg bg-white"><option>Biología</option><option>Salud</option><option>Química</option><option>Física</option><option>Ciencias Integradas</option></select></label><label class="text-sm font-bold">Grado<select x-model="templateDraft.grade" class="mt-1 w-full px-3 py-2 border rounded-lg bg-white"><option value="">Todos</option><template x-for="g in ['F1','F2','F3','F4','F5','L6','U6']" :key="g"><option :value="g" x-text="g"></option></template></select></label></div>
           <div class="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-3"><div class="flex flex-wrap justify-between items-center gap-2"><div><b class="text-emerald-950">Material general y equipo</b><p class="text-xs text-emerald-800">Selecciona el artículo o variante real del inventario. La cantidad se interpreta por equipo si así se indica.</p></div><button type="button" @click="templateDraft.materialsList.push({name:'',quantity:'',perTeam:true,invId:''})" class="text-sm text-emerald-800 font-black bg-white border border-emerald-200 rounded-lg px-3 py-2">+ Agregar material</button></div>
-            <template x-for="(m,i) in templateDraft.materialsList" :key="i"><div class="rounded-lg border border-emerald-100 bg-white p-3 grid grid-cols-1 lg:grid-cols-[minmax(150px,1fr)_120px_minmax(210px,1.3fr)_auto] gap-2 items-center"><input x-model="m.name" @input="onCanonicalMaterialInput(m)" class="min-w-0 px-2.5 py-2 border rounded-lg" placeholder="Material genérico"><input x-model="m.quantity" type="number" min="0" step="any" class="px-2.5 py-2 border rounded-lg" placeholder="Cantidad"><select :value="m.invId || m.slideCatalogId || ''" @change="assignMaterialVariant(m,$event.target.value)" class="min-w-0 px-2 py-2 border border-emerald-200 rounded-lg bg-white text-xs"><option value="">Pendiente de vincular</option><template x-for="v in inventoryVariantsFor(m.name)" :key="v.id"><option :value="v.id" x-text="v.name+(v.desc?' — '+v.desc:'')+' · '+(v.loc||'Sin ubicación')+' · '+v.stock+' '+(v.unit||'pz')"></option></template></select><div class="flex items-center gap-2"><label class="text-xs whitespace-nowrap"><input type="checkbox" x-model="m.perTeam"> Por equipo</label><button type="button" @click="templateDraft.materialsList.splice(i,1)" class="text-rose-600 p-1" title="Eliminar"><i class="ph ph-trash"></i></button></div><div class="lg:col-span-4 text-[11px]" :class="m.invId||m.slideCatalogId?'text-emerald-700':'text-amber-700'" x-text="m.assignedVariant || (m.invId ? 'Vinculado al inventario' : 'Sin vínculo: no se podrá reservar ni registrar consumo de este material')"></div></div></template>
+            <template x-for="(m,i) in templateDraft.materialsList" :key="i"><div class="rounded-lg border border-emerald-100 bg-white p-3 grid grid-cols-1 lg:grid-cols-[minmax(150px,1fr)_120px_minmax(210px,1.3fr)_auto] gap-2 items-center"><input x-model="m.name" @input="onCanonicalMaterialInput(m)" class="min-w-0 px-2.5 py-2 border rounded-lg" placeholder="Material genérico"><input x-model="m.quantity" type="number" min="0" step="any" class="px-2.5 py-2 border rounded-lg" placeholder="Cantidad"><select :value="m.invId || m.slideCatalogId || ''" @change="assignMaterialVariant(m,$event.target.value)" class="min-w-0 px-2 py-2 border border-emerald-200 rounded-lg bg-white text-xs"><option value="">Pendiente de vincular</option><template x-for="v in inventoryVariantsFor(m.name)" :key="v.id"><option :value="v.id" x-text="v.name+(v.desc?' — '+v.desc:'')+' · '+(v.loc||'Sin ubicación')+' · '+v.stock+' '+(v.unit||'pz')"></option></template></select><span x-show="m.name && !inventoryVariantsFor(m.name).length" class="lg:col-span-4 text-[11px] text-amber-700" x-text="'Sin variante en inventario. Equivalencia: ' + materialSpanishAlias(m.name) + '. Se conserva sin vínculo y no descuenta existencias.'"></span><div class="flex items-center gap-2"><label class="text-xs whitespace-nowrap"><input type="checkbox" x-model="m.perTeam"> Por equipo</label><button type="button" @click="templateDraft.materialsList.splice(i,1)" class="text-rose-600 p-1" title="Eliminar"><i class="ph ph-trash"></i></button></div><div class="lg:col-span-4 text-[11px]" :class="m.invId||m.slideCatalogId?'text-emerald-700':'text-amber-700'" x-text="m.assignedVariant || (m.invId ? 'Vinculado al inventario' : 'Sin vínculo: no se podrá reservar ni registrar consumo de este material')"></div></div></template>
           </div>
           <div class="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-3"><div class="flex flex-wrap justify-between items-center gap-2"><div><b class="text-indigo-950">Reactivos y soluciones</b><p class="text-xs text-indigo-800">Vincula cada reactivo con su registro del inventario de reactivos.</p></div><button type="button" @click="templateDraft.reagentsList.push({name:'',concentration:'',volume:'',invId:''})" class="text-sm text-indigo-800 font-black bg-white border border-indigo-200 rounded-lg px-3 py-2">+ Agregar reactivo</button></div>
             <template x-for="(r,i) in templateDraft.reagentsList" :key="i"><div class="grid grid-cols-1 lg:grid-cols-[minmax(140px,1fr)_150px_130px_minmax(200px,1.3fr)_auto] gap-2 items-center rounded-lg bg-white border border-indigo-100 p-3"><input x-model="r.name" @input="r.invId=''" class="min-w-0 px-2.5 py-2 border rounded-lg" placeholder="Reactivo"><input x-model="r.concentration" class="px-2.5 py-2 border rounded-lg" placeholder="Concentración"><input x-model="r.volume" class="px-2.5 py-2 border rounded-lg" placeholder="Volumen"><select x-model="r.invId" class="min-w-0 px-2 py-2 border border-indigo-200 rounded-lg bg-white text-xs"><option value="">Pendiente de vincular</option><template x-for="v in inventory.filter(x=>x.cat==='Reactivos')" :key="v.id"><option :value="v.id" x-text="v.name+(v.desc?' — '+v.desc:'')+' · '+(v.loc||'Sin ubicación')+' · '+v.stock+' '+(v.unit||'')"></option></template></select><button type="button" @click="templateDraft.reagentsList.splice(i,1)" class="text-rose-600 p-1"><i class="ph ph-trash"></i></button></div></template>
@@ -2514,13 +2514,14 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
             </div>
 
             <div class="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-2">
-              <div class="flex justify-between items-center">
+              <div class="flex flex-wrap justify-between items-center gap-2">
                 <label class="text-base font-bold text-slate-800 flex items-center gap-1.5 uppercase tracking-wider">
                   <i class="ph ph-list-plus text-brand-600 text-xl"></i>
                   <span>Material General y Equipo</span>
                 </label>
-
+                <button type="button" @click="openMaterialImporter()" class="text-sm font-black text-white bg-emerald-700 hover:bg-emerald-800 px-3 py-2 rounded-lg flex items-center gap-2"><i class="ph ph-clipboard-text text-lg"></i> Importar lista de materiales</button>
               </div>
+              <p class="text-xs text-slate-500">Puedes pegar texto, una tabla de Word o celdas copiadas de Excel. Revisa y clasifica cada renglón antes de agregarlo.</p>
 
               <div class="flex flex-wrap items-center gap-2"><label class="text-xs font-bold text-slate-600">Sección</label><select x-model="formData.materialFamily" class="text-sm px-2 py-1.5 border border-slate-300 rounded-lg bg-white"><option value="Todas">Todas las familias</option><template x-for="f in materialFamilies" :key="f"><option :value="f" x-text="f"></option></template></select><span class="text-xs text-slate-500">El profesor solicita el material genérico; la laboratorista asigna la pieza o marca disponible.</span></div>
               <div class="space-y-2">
@@ -2528,7 +2529,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                   <div class="rounded-lg border border-slate-200 bg-white p-2 space-y-2">
                     <div class="flex flex-wrap gap-2 items-center">
                       <input type="text" x-model="item.name" list="invEquipCanonical" @input="onCanonicalMaterialInput(item)" @keydown.enter.prevent="addMaterialRow()" placeholder="Material genérico (ej. Balanzas, tubos de ebullición) · Enter agrega otro" class="flex-1 min-w-[220px] text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
-                      <input type="number" min="0" step="any" x-model="item.quantity" placeholder="Cantidad por equipo" class="w-36 text-base px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                      <div class="flex items-center gap-1"><input type="number" min="0" step="any" x-model="item.quantity" placeholder="Cantidad por equipo" class="w-28 text-base px-3 py-2 border border-slate-300 rounded-lg bg-white"><span x-show="item.unit" class="text-xs text-slate-500" x-text="item.unit"></span></div>
                       <label class="text-xs font-semibold text-slate-600 inline-flex items-center gap-1"><input type="checkbox" x-model="item.perTeam" class="w-3.5 h-3.5"> Por equipo</label>
                       <button type="button" @click="removeMaterialRow(index)" class="text-slate-400 hover:text-rose-600 p-1 rounded-lg"><i class="ph ph-trash text-xl"></i></button>
                     </div>
@@ -2537,7 +2538,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                       <div class="flex flex-wrap items-center justify-between gap-2"><label class="text-xs font-bold text-brand-800">Distribuir entre marcas, modelos o ubicaciones:</label><button type="button" @click="addMaterialAllocation(item)" class="text-xs font-bold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg px-3 py-1.5 hover:bg-brand-100"><i class="ph ph-plus-bold"></i> Agregar variante</button></div>
                       <template x-for="(allocation, ai) in (item.allocations || [])" :key="ai"><div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_110px_auto] gap-2 items-center"><select :value="allocation.invId || ''" @change="assignMaterialAllocation(item, ai, $event.target.value)" class="min-w-0 text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Seleccionar variante del inventario</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select><input type="number" min="0" step="any" x-model="allocation.quantity" placeholder="Cantidad" class="w-full text-xs px-2 py-2 border border-slate-300 rounded-lg"><button type="button" @click="item.allocations.splice(ai,1)" class="text-rose-600 p-1" title="Quitar variante"><i class="ph ph-trash text-lg"></i></button></div></template>
                       <p x-show="item.allocations?.length" class="text-xs" :class="materialAllocationInfo(item).ok ? 'text-emerald-700' : 'text-amber-700'" x-text="materialAllocationInfo(item).text"></p>
-                      <div x-show="!item.allocations?.length" class="flex flex-wrap items-center gap-2"><span class="text-xs text-slate-500">O asigna una sola variante:</span><select :value="item.invId || item.slideCatalogId || ''" @change="assignMaterialVariant(item, $event.target.value)" class="flex-1 min-w-[220px] text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Pendiente de asignación</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select></div>
+                      <div x-show="!item.allocations?.length" class="flex flex-wrap items-center gap-2"><span class="text-xs text-slate-500">O asigna una sola variante:</span><select :value="item.invId || item.slideCatalogId || ''" @change="assignMaterialVariant(item, $event.target.value)" class="flex-1 min-w-[220px] text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Pendiente de asignación</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select></div><p x-show="item.name && !inventoryVariantsFor(item.name).length" class="text-[11px] text-amber-700 mt-1" x-text="'Sin variante en inventario. Equivalencia: ' + materialSpanishAlias(item.name) + '. Se conserva sin vínculo y no descuenta existencias.'"></p>
                     </div>
                   </div>
                 </template>
@@ -2566,6 +2567,17 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                 </datalist>
               </div>
             </template>
+
+            <div x-show="isMaterialImporterOpen" x-cloak class="fixed inset-0 z-[120] bg-slate-950/70 flex items-center justify-center p-2 sm:p-5 no-print" @keydown.escape.window="isMaterialImporterOpen=false">
+              <div @click.outside="isMaterialImporterOpen=false" class="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-emerald-200 p-4 sm:p-6 space-y-4">
+                <div class="flex items-start justify-between gap-3"><div><div class="text-xs uppercase tracking-wider font-black text-emerald-700">Importación asistida</div><h3 class="text-xl font-black text-slate-900">Pegar lista de materiales</h3><p class="text-sm text-slate-600 mt-1">Acepta texto simple, tablas copiadas de Word y rangos de celdas de Excel. Puedes pegar columnas como «Cantidad | Material» o «Material | Cantidad».</p></div><button type="button" @click="isMaterialImporterOpen=false" class="h-9 w-9 rounded-lg bg-slate-100 text-slate-600">✕</button></div>
+                <div x-show="materialImportRows.length===0" class="space-y-2"><label class="block text-sm font-bold">Lista para importar</label><textarea x-model="materialImportText" rows="9" class="w-full border border-slate-300 rounded-xl p-3 text-sm font-mono" placeholder="6	Balanzas digitales&#10;6	Probetas de 50 ml&#10;500 ml	Alcohol etílico&#10;20 g	Cloruro de sodio"></textarea><div class="flex flex-wrap justify-between items-center gap-2"><span class="text-xs text-slate-500">También reconoce encabezados como Reactivos, Material general, Material fresco y Otros.</span><button type="button" @click="parseMaterialImport()" class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-black">Analizar lista</button></div></div>
+                <div x-show="materialImportRows.length>0" class="space-y-3"><div class="flex flex-wrap justify-between items-center gap-2"><div><b class="text-slate-900">Vista previa editable</b><p class="text-xs text-slate-500" x-text="materialImportRows.length+' renglones detectados. Corrige la categoría y los datos antes de agregarlos.'"></p></div><button type="button" @click="materialImportRows=[]" class="text-sm font-bold text-slate-600 underline">Volver a pegar</button></div>
+                  <div class="space-y-2 max-h-[48vh] overflow-y-auto pr-1"><template x-for="(row,i) in materialImportRows" :key="i"><div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1.5fr)_110px_100px_minmax(150px,1fr)_auto] gap-2 items-center border rounded-lg p-2"><input x-model="row.name" class="min-w-0 border rounded-lg px-2 py-2 text-sm" placeholder="Nombre del material"><input x-model="row.quantity" class="border rounded-lg px-2 py-2 text-sm" placeholder="Cantidad"><input x-model="row.unit" class="border rounded-lg px-2 py-2 text-sm" placeholder="Unidad"><select x-model="row.category" class="border rounded-lg px-2 py-2 text-sm bg-white"><option value="materials">Material general</option><option value="reagents">Reactivos y soluciones</option><option value="fresh">Material fresco</option><option value="misc">Otros insumos</option></select><button type="button" @click="materialImportRows.splice(i,1)" class="text-rose-600 px-2 py-1" title="Quitar renglón">✕</button><label x-show="row.category==='materials' || row.category==='reagents'" class="sm:col-span-5 text-xs text-slate-600 flex items-center gap-2"><input type="checkbox" x-model="row.perTeam"> Cantidad por equipo</label></div></template></div>
+                  <div class="flex flex-wrap justify-between gap-2 border-t pt-3"><button type="button" @click="isMaterialImporterOpen=false; materialImportRows=[]" class="px-4 py-2 rounded-lg border font-bold">Cancelar</button><button type="button" @click="applyMaterialImport()" :disabled="!materialImportRows.some(r=>r.name.trim())" class="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-black disabled:opacity-40">Agregar a las secciones</button></div>
+                </div>
+              </div>
+            </div>
 
             <div class="form-action-row flex flex-wrap justify-between gap-3 pt-3 border-t border-slate-200 sticky bottom-0 bg-white py-2">
               <button type="button" x-show="!editingBookingId && currentUser?.role !== 'guest'" @click="resetBookingForm()" class="px-4 py-2.5 text-sm font-bold text-rose-700 border border-rose-200 hover:bg-rose-50 rounded-lg transition"><i class="ph ph-eraser mr-1"></i>Borrar todo</button>
@@ -3859,6 +3871,9 @@ function appData() {
         // x-model con referencias inexistentes antes de abrir el formulario.
         slideRequestSearch: '',
         bookRequestSearch: '',
+        isMaterialImporterOpen: false,
+        materialImportText: '',
+        materialImportRows: [],
         formData: {
           practiceName: '',
           labType: 'Laboratorio 26',
@@ -4691,6 +4706,93 @@ function appData() {
             case 'Salón de clases': return 'bg-slate-100 text-slate-800 border-slate-300';
             default: return 'bg-slate-100 text-slate-800';
           }
+        },
+
+        openMaterialImporter() {
+          this.materialImportText = '';
+          this.materialImportRows = [];
+          this.isMaterialImporterOpen = true;
+        },
+
+        parseMaterialImport() {
+          const raw = String(this.materialImportText || '').replace(/\r/g, '').trim();
+          if (!raw) { Swal.fire('Lista vacía', 'Pega primero los materiales que deseas importar.', 'info'); return; }
+          const rows = [];
+          let section = 'materials';
+          const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+          const sectionFor = line => {
+            const n = norm(line).replace(/[:：]/g, '').trim();
+            if (/^(reactivos?|soluciones|reactivos y soluciones)$/.test(n)) return 'reagents';
+            if (/^(material fresco|insumos frescos|material fresco o especial)$/.test(n)) return 'fresh';
+            if (/^(otros|otros insumos|materiales varios|insumos auxiliares)$/.test(n)) return 'misc';
+            if (/^(materiales generales|material general|equipo|material y equipo)$/.test(n)) return 'materials';
+            return '';
+          };
+          const quantityPattern = /^\s*(\d+(?:[.,]\d+)?)\s*(ml|mL|l|L|litros?|g|kg|mg|µg|ug|pz|pzas?\.?|piezas?|unidades?|cajas?|paquetes?|rollos?|cm|mm)?\s*(?:x|×)?\s*(?:de\s+)?(.+?)\s*$/i;
+          const trailingPattern = /^\s*(.+?)\s+(\d+(?:[.,]\d+)?)\s*(ml|l|litros?|g|kg|mg|pz|pzas?\.?|piezas?|unidades?|cajas?|paquetes?)?\s*$/i;
+          const inventoryReagents = (this.inventory || []).filter(x => x.cat === 'Reactivos');
+          const isKnownReagent = name => inventoryReagents.some(x => norm(x.name || x.label) === norm(name));
+          raw.split(/\n+/).forEach(line0 => {
+            let line = String(line0 || '').trim().replace(/^[•·▪\-*\u2022\s]+/, '');
+            if (!line) return;
+            const sec = sectionFor(line);
+            if (sec) { section = sec; return; }
+            if (/^(cantidad|cant\.?)[\t,;]+(material|nombre|articulo)/i.test(line)) return;
+            const cols = line.split(/\t+|\s*;\s*|\s*\|\s*/).map(x => x.trim()).filter(Boolean);
+            let name = '', quantity = '', unit = '';
+            if (cols.length >= 2) {
+              const q0 = /^(\d+(?:[.,]\d+)?)(?:\s*(ml|l|litros?|g|kg|mg|pz|pzas?\.?|piezas?|unidades?|cajas?|paquetes?|rollos?))?$/i.exec(cols[0]);
+              const q1 = /^(\d+(?:[.,]\d+)?)(?:\s*(ml|l|litros?|g|kg|mg|pz|pzas?\.?|piezas?|unidades?|cajas?|paquetes?|rollos?))?$/i.exec(cols[1]);
+              if (q0) { quantity=q0[1].replace(',','.'); unit=q0[2]||''; name=cols.slice(1).join(' '); }
+              else if (q1) { name=cols[0]; quantity=q1[1].replace(',','.'); unit=q1[2]||''; if(cols.length>2) unit=cols.slice(2).join(' ') || unit; }
+              else { name=cols[0]; quantity=cols.slice(1).join(' '); }
+            } else {
+              let m = quantityPattern.exec(line);
+              if (m) { quantity=m[1].replace(',','.'); unit=m[2]||''; name=m[3]; }
+              else {
+                m = trailingPattern.exec(line);
+                if (m) { name=m[1]; quantity=m[2].replace(',','.'); unit=m[3]||''; }
+                else name=line;
+              }
+            }
+            name = String(name || '').replace(/^[-:]+|[-:]+$/g,'').trim();
+            if (!name) return;
+            let category = section;
+            if (section === 'materials' && isKnownReagent(name)) category = 'reagents';
+            rows.push({ name, quantity, unit, category, perTeam: false });
+          });
+          this.materialImportRows = rows;
+          if (!rows.length) Swal.fire('No se detectaron materiales', 'Revisa el formato de la lista e inténtalo nuevamente.', 'warning');
+        },
+
+        applyMaterialImport() {
+          const rows = (this.materialImportRows || []).filter(r => String(r.name || '').trim());
+          if (!rows.length) { Swal.fire('Sin materiales', 'No hay renglones válidos para agregar.', 'info'); return; }
+          const emptyOnly = list => Array.isArray(list) && list.length === 1 && !String(list[0]?.name || '').trim();
+          if (emptyOnly(this.formData.materialsList)) this.formData.materialsList = [];
+          if (emptyOnly(this.formData.reagentsList)) this.formData.reagentsList = [];
+          if (emptyOnly(this.formData.freshMaterialsList)) this.formData.freshMaterialsList = [];
+          if (emptyOnly(this.formData.miscMaterialsList)) this.formData.miscMaterialsList = [];
+          rows.forEach(r => {
+            const name = String(r.name).trim();
+            const qty = String(r.quantity || '').trim();
+            const unit = String(r.unit || '').trim();
+            const qtyText = [qty, unit].filter(Boolean).join(' ');
+            if (r.category === 'reagents') {
+              this.formData.reagentsList.push({ name, concentration: '', volume: qtyText, perTeam: !!r.perTeam, invId: '' });
+            } else if (r.category === 'fresh') {
+              this.formData.freshMaterialsList.push({ name, quantity: qtyText });
+            } else if (r.category === 'misc') {
+              this.formData.miscMaterialsList.push({ name, quantity: qtyText });
+            } else {
+              const numeric = qty ? Number(qty.replace(',', '.')) : '';
+              this.formData.materialsList.push({ name, quantity: Number.isFinite(numeric) ? numeric : '', unit, perTeam: !!r.perTeam, allocations: [], invId: '', slideCatalogId: '', assignedVariant: '' });
+            }
+          });
+          this.isMaterialImporterOpen = false;
+          this.materialImportRows = [];
+          this.materialImportText = '';
+          Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: rows.length + ' materiales agregados; revisa sus vínculos con el inventario', showConfirmButton: false, timer: 2600 });
         },
 
         addFreshMaterialRow() {
@@ -7621,20 +7723,51 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
 
         materialBaseName(it) {
           const raw = String(it?.name || '');
-          const n = this.asciiF(raw.toLowerCase()).replace(/\s+/g, ' ').trim();
+          const n = this.asciiF(raw.toLowerCase()).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+          if (/\bbalanza de resortes\b/.test(n)) return 'Balanzas de resortes';
           if (/\bbalanza(s)?\b/.test(n)) return 'Balanzas';
           if (/tubo.*ebullicion|ebullicion.*tubo/.test(n)) return 'Tubos de ebullición';
-          if (/\btubos? de ensay/.test(n)) return 'Tubos de ensayo';
+          if (/\btubos? de ensay/.test(n) && !/(cesto|pinza|gradilla|escobillon|cepillo|rack|holder)/.test(n)) return 'Tubos de ensayo';
           if (/\bgoggle/.test(n)) return 'Goggles de seguridad';
           if (/\bbata/.test(n)) return 'Batas de laboratorio';
           if (/\bmicroscop/.test(n)) return 'Microscopios';
           if (/\bprobet/.test(n)) return 'Probetas';
+          if (/micropipet/.test(n)) return 'Micropipetas';
+          if (/accesorios para pipeta|(?:bulbo|succionador|propipeta|pro pipeta).*pipet|pipet.*(?:bulbo|succionador|propipeta)/.test(n)) return 'Accesorios para pipeta';
           if (/\bpipet/.test(n)) return 'Pipetas';
           if (/\bvaso(s)? de precip/.test(n)) return 'Vasos de precipitados';
           if (/\bmatraz/.test(n)) return 'Matraces';
           if (/\bbureta/.test(n)) return 'Buretas';
           if (/\btermomet/.test(n)) return 'Termómetros';
           if (/\bcronomet/.test(n)) return 'Cronómetros';
+          if (/pinza.*diseccion|forceps|tweezers/.test(n)) return 'Pinzas de disección';
+          if (/pinza.*tubo de ensay|test tube holder/.test(n)) return 'Pinzas para tubo de ensayo';
+          if (/\bpinza(s)?\b/.test(n)) return 'Pinzas';
+          if (/\bgradilla(s)?\b/.test(n)) return 'Gradillas';
+          if (/\bmechero(s)?\b/.test(n)) return 'Mecheros bunsen';
+          if (/\bembudo(s)?\b/.test(n)) return 'Embudos';
+          if (/\bespatula(s)?\b/.test(n)) return 'Espátulas';
+          if (/\btripie(s)?\b/.test(n)) return 'Tripies';
+          if (/\bsoporte universal\b/.test(n)) return 'Soportes universales';
+          if (/\bpapel filtro\b/.test(n)) return 'Papel filtro';
+          if (/\bmicropipet/.test(n)) return 'Micropipetas';
+          if (/\bbulbo.*pipeta|pipeta.*bulbo|succionador con embolo|pro pipeta/.test(n)) return 'Accesorios para pipeta';
+          if (/\bparrilla(s)? de calentamiento\b/.test(n)) return 'Parrillas de calentamiento';
+          if (/\bcaja(s)? petri\b/.test(n)) return 'Cajas Petri';
+          if (/\bpesas? ranurad|\bslotted masses\b/.test(n)) return 'Pesas ranuradas';
+          if (/\bpesas?\b|\bmasses?\b/.test(n)) return 'Pesas';
+          if (/\bvidrio de reloj\b/.test(n)) return 'Vidrios de reloj';
+          if (/\bcrisol(es)?\b/.test(n)) return 'Crisoles';
+          if (/\basa para cultivo\b/.test(n)) return 'Asas para cultivo';
+          if (/\btela de alambre\b/.test(n)) return 'Telas de alambre';
+          if (/\bba[nñ]o maria\b/.test(n)) return 'Baños María';
+          if (/\bagitador.*varilla de vidrio|varilla de vidrio\b/.test(n)) return 'Varillas de vidrio';
+          if (/\bnewton meter\b|\bnewton metre\b/.test(n)) return 'Newton meters';
+          if (/\bpower supply\b|\bfuente(s)? de poder\b/.test(n)) return 'Fuentes de poder';
+          if (/\boscilloscope\b|\bosciloscopio(s)?\b/.test(n)) return 'Osciloscopios';
+          if (/\bsignal generator\b|\bgenerador(es)? de senal\b/.test(n)) return 'Generadores de señal';
+          if (/\bpulley\b|\bpolea(s)?\b/.test(n)) return 'Poleas';
+          if (/\bvan de graff\b|\bvan de graaff\b/.test(n)) return 'Generadores Van de Graaff';
           const canonical = this.inventoryCanonical(raw);
           return canonical ? canonical.replace(/\b\w/g, c => c.toUpperCase()) : raw.replace(/\s+/g, ' ').trim();
         },
@@ -7680,10 +7813,369 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           return [...groups.values()].sort((a,b) => a.family.localeCompare(b.family,'es') || a.name.localeCompare(b.name,'es'));
         },
 
+        materialSpanishAlias(name) {
+          // Diccionario bilingüe ampliado a partir del inventario Lancaster 2026-12-14.
+          // El nombre original de la práctica nunca se modifica. Las equivalencias
+          // solo ayudan a localizar variantes reales; no crean existencias.
+          const cleaned = String(name || '').toLowerCase()
+            .replace(/^\s*\d+(?:[.,]\d+)?\s*(?:ml|m\s*l|milliliters?|millilitres?|l|liters?|litres?)\s+/i, ' ')
+            .replace(/\([^)]*(?:±|\d|mm|cm|ml|\bm\b|°c|\bg\b)[^)]*\)/gi, ' ')
+            .replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|milliliters?|millilitres?|l|liters?|litres?|cm3|mm3|mm|cm|m|kg|g|°c|c|nm|hz|khz|mhz|v|kv|a|ma|w|kw|n|pa|kpa|psi)\b/gi, ' ')
+            .replace(/[–—]/g, ' ').replace(/\s+/g, ' ').trim();
+          const key = this.asciiF(cleaned).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+          const aliases = {
+            // Vidrio y material volumétrico
+            'beaker':'Vasos de precipitados', 'beakers':'Vasos de precipitados',
+            'graduated beaker':'Vasos de precipitados', 'graduated beakers':'Vasos de precipitados',
+            'test tube':'Tubos de ensayo', 'test tubes':'Tubos de ensayo', 'testtube':'Tubos de ensayo',
+            'boiling tube':'Tubos de ebullición', 'boiling tubes':'Tubos de ebullición',
+            'graduated cylinder':'Probetas', 'graduated cylinders':'Probetas',
+            'measuring cylinder':'Probetas', 'measuring cylinders':'Probetas',
+            'erlenmeyer flask':'Matraces', 'erlenmeyer flasks':'Matraces',
+            'conical flask':'Matraces', 'conical flasks':'Matraces',
+            'volumetric flask':'Matraces', 'volumetric flasks':'Matraces',
+            'round bottom flask':'Matraces', 'round bottom flasks':'Matraces',
+            'distillation flask':'Matraces', 'distilling flask':'Matraces',
+            'flask':'Matraces', 'flasks':'Matraces',
+            'glass stirring rod':'Agitador (varilla de vidrio)', 'glass stirring rods':'Agitador (varilla de vidrio)',
+            'stirring rod':'Agitador (varilla de vidrio)', 'stirring rods':'Agitador (varilla de vidrio)',
+            'watch glass':'Vidrio de Reloj', 'watch glasses':'Vidrio de Reloj',
+            'glass funnel':'Embudo', 'funnel':'Embudo', 'funnels':'Embudo',
+            'separatory funnel':'Embudo de separación', 'separating funnel':'Embudo de separación',
+            'buchner funnel':'Embudo Buchner',
+            'filter paper':'Papel filtro cualitativo', 'qualitative filter paper':'Papel filtro cualitativo',
+            'filter papers':'Papel filtro cualitativo',
+            'petri dish':'Cajas Petri', 'petri dishes':'Cajas Petri',
+            'crucible':'Crisol', 'crucibles':'Crisol',
+            'evaporating dish':'Cápsula de porcelana', 'porcelain dish':'Cápsula de porcelana',
+            'mortar and pestle':'Mortero C/ Pistilo', 'mortar':'Mortero C/ Pistilo', 'pestle':'Mortero C/ Pistilo',
+            'wash bottle':'Piceta', 'wash bottles':'Piceta',
+            'desiccator':'Desecador c/ plato de porcelana', 'desiccators':'Desecador c/ plato de porcelana',
+            'centrifuge tube':'Tubo de centrifuga', 'centrifuge tubes':'Tubo de centrifuga',
+            'culture tube':'Tubo de Cultivo', 'culture tubes':'Tubo de Cultivo',
+            'capillary tube':'Tubos capilares', 'capillary tubes':'Tubos capilares',
+            'rubber tubing':'Tubo de hule', 'rubber tube':'Tubo de hule',
+            'glass bottle':'Botella', 'glass bottles':'Botella',
+            // Medición
+            'balance':'Balanzas', 'balances':'Balanzas', 'electronic balance':'Balanzas',
+            'digital balance':'Balanzas', 'top pan balance':'Balanzas', 'triple beam balance':'Balanzas',
+            'weighing balance':'Balanzas', 'weighing scale':'Balanzas',
+            'thermometer':'Termómetros', 'thermometers':'Termómetros',
+            'digital thermometer':'Termómetros', 'alcohol thermometer':'Termómetros',
+            'mercury thermometer':'Termómetros',
+            'stopwatch':'Cronómetros', 'stopwatches':'Cronómetros', 'stop watch':'Cronómetros',
+            'digital stop clock':'Cronómetros', 'timer':'Cronómetros', 'digital timer':'Cronómetros',
+            'vernier caliper':'Calibrador vernier', 'caliper':'Calibrador vernier',
+            'micrometer':'Micrometro', 'micrometer screw gauge':'Micrometro',
+            'spring balance':'Balanza de resortes (Ley de Hocke)', 'newton meter':'Newton meters', 'newton metre':'Newton meters', 'force meter':'Newton meters',
+            'measuring tape':'Flexometros', 'tape measure':'Flexometros', 'ruler':'Flexometros',
+            'multimeter':'Multimetro MAS838 (Amarillo)', 'multimeter meter':'Multimetro MAS838 (Amarillo)',
+            'ammeter':'Ammeter', 'voltmeter':'Voltimeter', 'voltmeter dc':'Voltimeter',
+            'lux meter':'Luxmetro digital', 'luxmeter':'Luxmetro digital',
+            'sound level meter':'Sound Level Meter', 'pressure gauge':'Digital pressure Gauge',
+            // Soporte, sujeción y calentamiento
+            'bunsen burner':'Mecheros bunsen', 'bunsen burners':'Mecheros bunsen',
+            'gas burner':'Mecheros bunsen', 'burner':'Mecheros bunsen',
+            'tripod':'Tripie', 'tripod stand':'Tripie', 'wire gauze':'Tela de alambre',
+            'wire gauze with ceramic centre':'Tela de alambre con centro',
+            'gauze':'Tela de alambre', 'ring stand':'Soporte Universal',
+            'retort stand':'Soporte Universal', 'clamp stand':'Soporte Universal',
+            'boss head':'Nuez doble', 'bosshead':'Nuez doble',
+            'clamp':'Pinzas', 'clamps':'Pinzas', 'utility clamp':'Pinzas',
+            'three finger clamp':'Pinzas 3 dedos 23 cm', 'three prong clamp':'Pinzas 3 dedos 23 cm',
+            'test tube holder':'Pinzas para tubo de ensayo',
+            'test tube rack':'Gradilla para tubos', 'test tube racks':'Gradilla para tubos',
+            'rack':'Gradilla para tubos',
+            'forceps':'Pinzas de disección', 'tweezers':'Pinzas de disección', 'dissecting forceps':'Pinzas de disección',
+            'scissors':'Tijeras mayo recta', 'spatula':'Espátula', 'spatulas':'Espátula',
+            'double spatula':'Espátula doble',
+            'laboratory coat':'Batas blancas', 'lab coat':'Batas blancas', 'lab coats':'Batas blancas',
+            'safety goggles':'Goggles', 'goggles':'Goggles', 'safety glasses':'Lente de seguridad',
+            'microscope':'Microscopio', 'microscopes':'Microscopio',
+            'micropipette':'Micropipetas', 'micropipettes':'Micropipetas',
+            'pipette':'Pipetas', 'pipettes':'Pipetas', 'volumetric pipette':'Pipeta volumetrica aforada',
+            'serological pipette':'Pipeta serológica, graduada',
+            'dropper':'Pipetas', 'droppers':'Pipetas', 'pasteur pipette':'Pipetas',
+            'burette':'Buretas graduada', 'burettes':'Buretas graduada',
+            'buret':'Buretas graduada', 'burets':'Buretas graduada',
+            'bulb pipette filler':'Accesorios para pipeta', 'pipette bulb':'Accesorios para pipeta',
+            'rubber pipette bulb':'Accesorios para pipeta',
+            'water bath':'Baño María 36 x 33cm', 'water baths':'Baño María 36 x 33cm',
+            'hot plate':'Parrillas de calentamiento', 'heating plate':'Parrillas de calentamiento',
+            'matches':'Cerillos', 'matchsticks':'Cerillos', 'safety matches':'Cerillos',
+            'heatproof mat':'Tapete resistente al calor', 'heat proof mat':'Tapete resistente al calor',
+            'heat resistant mat':'Tapete resistente al calor',
+            // Biología y preparaciones
+            'glass slide':'Slides plain (porta objetos)', 'microscope slide':'Slides plain (porta objetos)',
+            'microscope slides':'Slides plain (porta objetos)', 'plain slide':'Slides plain (porta objetos)',
+            'cover slip':'Cover slide (cubre objetos)', 'coverslip':'Cover slide (cubre objetos)',
+            'cover glass':'Cover slide (cubre objetos)', 'cover slips':'Cover slide (cubre objetos)',
+            'prepared slide':'Preparaciones microscópicas', 'prepared slides':'Preparaciones microscópicas',
+            'microscope specimen':'Preparaciones microscópicas',
+            'inoculating loop':'Asa para cultivo', 'loop':'Asa para cultivo',
+            'inoculating needle':'Aguja para disección recta', 'dissecting needle':'Aguja para disección recta',
+            'scalpel handle':'Mango de bisturí', 'scalpel':'Mango de bisturí',
+            'dissecting tray':'Azulejos (Color beige)',
+            'cotton reels':'Cotton Reels',
+            // Física: nombres comunes de aparatos que ya figuran en el inventario
+            'oscilloscope':'Osciloscopios',
+            'signal generator':'Generadores de señal',
+            'power supply':'Fuentes de poder',
+            'van de graaff generator':'Generadores Van de Graaff',
+            'faraday cage':'Faraday Cage', 'electroscope':'Electroscope',
+            'ray box':'Ray box', 'optics bench':'Optics Bench set',
+            'spectroscope':'Spectroscope kit', 'stroboscope':'Strobosccope',
+            'light gate':'Light Gate', 'photogate':'Light Gate',
+            'ripple tank':'Ripple tank controller', 'resonance tube':'Resonance tube',
+            'sonometer':'Sonometer, 3 Wire pattern', 'manometer':'Manometer',
+            'bell jar':'Bell jar', 'pulley':'Poleas', 'pulleys':'Poleas',
+            'spring':'Resorte helicoidal', 'helical spring':'Resorte helicoidal',
+            'mass':'Pesas', 'masses':'Pesas', 'slotted mass':'Pesas ranuradas', 'slotted masses':'Pesas ranuradas', 'mass hanger':'Porta pesa',
+            'weight hanger':'Porta pesa', 'projectile launcher':'Projectile laucher',
+            'vacuum pump':'Bomba de vacio', 'solar cell':'Panel sol 3V c/base',
+            'solar motor':'Solar motor', 'joulemeter':'Joule meter',
+            // Consumibles y reactivos: equivalencias explícitas, sin inferir concentración
+            'iodine solution':'SOLUCIÓN DE YODO', 'iodine':'SOLUCIÓN DE YODO',
+            'sodium chloride':'CLORURO DE SODIO', 'table salt':'CLORURO DE SODIO', 'salt':'CLORURO DE SODIO',
+            'glucose':'DEXTROSA anhidra (Glucosa)', 'dextrose':'DEXTROSA anhidra (Glucosa)',
+            'sucrose':'SACAROSA',
+            'maltose':'MALTOSA',
+            'fructose':'FRUCTOSA', 'lactose':'LACTOSA', 'galactose':'GALACTOSA',
+            'benedict reagent':'REACTIVO DE BENEDICT', 'benedicts reagent':'REACTIVO DE BENEDICT', 'benedicts reagent':'REACTIVO DE BENEDICT', 'benedict s reagent':'REACTIVO DE BENEDICT',
+            'biuret reagent':'REACTIVO DE BIURET',
+            'potassium iodide':'YODURO DE POTASIO',
+            'sodium bicarbonate':'BICARBONATO DE SODIO',
+            'potassium bicarbonate':'BICARBONATO DE POTASIO',
+            'calcium carbonate':'CARBONATO DE CALCIO',
+            'magnesium sulfate':'SULFATO DE MAGNESIO',
+            'magnesium sulphate':'SULFATO DE MAGNESIO',
+            'sodium hydroxide':'HIDROXIDO DE SODIO',
+            'potassium hydroxide':'HIDROXIDO DE POTASIO',
+            'calcium hydroxide':'HIDROXIDO DE CALCIO',
+            'hydrochloric acid':'ÁCIDO CLORHÍDRICO',
+            'sulfuric acid':'ÁCIDO SULFÚRICO', 'sulphuric acid':'ÁCIDO SULFÚRICO',
+            'nitric acid':'ÁCIDO NÍTRICO', 'acetic acid':'ÁCIDO ACÉTICO',
+            'citric acid':'ÁCIDO CÍTRICO', 'ascorbic acid':'ÁCIDO ASCORBICO',
+            'potassium permanganate':'PERMANGANATO DE POTASIO',
+            'aluminium powder':'Aluminio (Polvo fino)', 'aluminum powder':'Aluminio (Polvo fino)',
+            'iron filings':'HIERRO (limadura)', 'zinc powder':'ZINC EN POLVO',
+            // Indicadores, colorantes y reactivos de tinción del catálogo.
+            'bromophenol blue':'AZUL DE BROMOFENOL', 'bromophenol blue indicator':'AZUL DE BROMOFENOL',
+            'bromothymol blue':'AZUL DE BROMOTIMOL', 'bromothymol blue indicator':'AZUL DE BROMOTIMOL',
+            'methylene blue':'AZUL DE METILENO',
+            'thymol blue':'AZUL DE TIMOL',
+            'phenolphthalein':'FENOFTALEINA', 'phenolphthalein indicator':'FENOFTALEINA',
+            'fluorescein':'FLUORECEÍNA',
+            'basic fuchsin':'FUCSINA BÀSICA',
+            'hematoxylin':'HEMATAXYLIN (Natural Black 1)',
+            'universal indicator':'INDICADOR UNIVERSAL',
+            'methyl orange':'NARANJA DE METILO', 'methyl orange indicator':'NARANJA DE METILO',
+            'orange ii':'NARANJA II',
+            'synthetic orcein':'ORCEÍNA SINTÉTICA COLORANTE',
+            'bismarck brown':'PARDO DE BISMARK',
+            'bromocresol purple':'PÙRPURA DE BROMOCRESOL',
+            'leishman stain':'REACTIVO DE LEISHMAN (colorante)',
+            'congo red':'ROJO CONGO',
+            'cresol red':'ROJO DE CRESOL',
+            'methyl red':'ROJO DE METILO', 'methyl red indicator':'ROJO DE METILO',
+            'safranin o':'SAFRANINA O',
+            'silica gel':'SILICA GEL DESECANTE',
+            'sudan iii':'SUDAN III',
+            'thymolphthalein':'TIMOLFTALEINA',
+            'brilliant green':'VERDE BRILLANTE',
+            'bromocresol green':'VERDE DE BROMOCRESOL',
+            'malachite green':'VERDE DE MALAQUITA',
+            'crystal violet':'VIOLETA CRISTAL',
+            'gentian violet':'VIOLETA DE GENCIANA (solución)',
+            'reference buffer':'BUUFFER DE REFERENCIA',
+            // Reactivos: equivalencias químicas solo cuando el inventario contiene
+            // una presentación identificable. Las formas hidratadas se especifican.
+            'magnesium acetate':'ACETATO DE MAGNESIO',
+            'potassium acetate':'ACETATO DE POTASIO',
+            'anhydrous sodium acetate':'ACETATO DE SODIO (anhidro)',
+            'sodium alginate':'ALGINATO DE SODIO',
+            'silicon dioxide':'BIOXIDO DE SILICIO',
+            'sodium bisulfite':'BISULFITO DE SODIO',
+            'potassium bromate':'BROMATO DE POTASIO',
+            'sodium bromide':'BROMURO DE SODIO',
+            'ammonium carbonate':'CARBONATO DE AMONIO',
+            'lithium carbonate':'CARBONATO DE LITIO',
+            'magnesium carbonate':'CARBONATO DE MAGNESIO',
+            'potassium carbonate':'CARBONATO DE POTASIO',
+            'anhydrous sodium carbonate':'CARBONATO DE SODIO (anhidro)',
+            'zinc carbonate':'CARBONATO DE ZINC',
+            'sodium citrate':'CITRATO DE SODIO',
+            'potassium chlorate':'CLORATO POTASIO',
+            'potassium chromate':'CROMATO DE POTASIO',
+            'ammonium dichromate':'DICROMATO DE AMONIO',
+            'potassium dichromate':'DICROMATO DE POTASIO',
+            'sodium dichromate':'DICROMATO DE SODIO',
+            'dibasic potassium phosphate':'FOSFATO DE POTASIO (Bibásico)',
+            'monobasic sodium phosphate monohydrate':'FOSFATO DE SODIO (Monohidratado)',
+            'dibasic sodium phosphate heptahydrate':'FOSFATO DE SODIO DIBASICO (Heptahidratado)',
+            'tribasic sodium phosphate dodecahydrate':'FOSFATO DE SODIO TRIBASICO (Dodecahidratado)',
+            'ammonium hydroxide':'HIDROXIDO DE AMONIO',
+            'magnesium hydroxide':'HIDRÓXIDO DE MAGNESIO',
+            'sodium metabisulfite':'METABISULFITO DE SODIO',
+            'sodium metasilicate nonahydrate':'METASILICATO DE SODIO NONAHIDRATADO',
+            'aluminium nitrate':'NITRATO DE ALUMINIO', 'aluminum nitrate':'NITRATO DE ALUMINIO',
+            'ammonium nitrate':'NITRATO DE AMONIO',
+            'calcium nitrate':'NITRATO DE CALCIO',
+            'copper nitrate':'NITRATO DE COBRE',
+            'strontium nitrate':'NITRATO DE ESTROCIO',
+            'magnesium nitrate':'NITRATO DE MAGNESIO',
+            'silver nitrate':'NITRATO DE PLATA',
+            'potassium nitrate':'NITRATO DE POTASIO',
+            'sodium nitrate':'NITRATO DE SODIO',
+            'zinc nitrate':'NITRATO DE ZINC',
+            'ferric nitrate':'NITRATO FERRICO',
+            'sodium oxalate':'OXALATO DE SODIO',
+            'aluminium oxide':'OXIDO DE ALUMINIO', 'aluminum oxide':'OXIDO DE ALUMINIO',
+            'calcium oxide':'OXIDO DE CALCIO',
+            'copper oxide':'OXIDO DE COBRE',
+            'magnesium oxide':'OXIDO DE MAGNESIO',
+            'zinc oxide':'OXIDO DE ZINC',
+            'ferric oxide':'OXIDO FERRICO',
+            'liquid sodium silicate':'SILICATO DE SODIO (liquido)',
+            'aluminium sulfate':'SULFATO DE ALUMINIO', 'aluminum sulfate':'SULFATO DE ALUMINIO',
+            'potassium aluminium sulfate':'SULFATO DE ALUMINIO Y POTASIO',
+            'calcium sulfate':'SULFATO DE CALCIO',
+            'magnesium sulfate':'SULFATO DE MAGNESIO',
+            'nickel sulfate':'SULFATO DE NIQUEL',
+            'potassium sulfate':'SULFATO DE POTASIO',
+            'anhydrous sodium sulfate':'SULFATO DE SODIO ANHIDRO',
+            'zinc sulfate pentahydrate':'SULFATO DE ZINC (Pentahidratado)',
+            'ferrous sulfate heptahydrate':'SULFATO FERROSO (Heptahidratado)',
+            'ammonium ferrous sulfate dodecahydrate':'SULFATO FERROSO AMONICO (dodecahidratado)',
+            'ammonium ferrous sulfate hexahydrate':'SULFATO FERROSO AMONICO (exahidratado)',
+            'manganese sulfate':'SULFATO MANGANOSO',
+            'nickelous sulfate':'SULFATO NIQUELOSO',
+            'anhydrous sodium sulfite':'SULFITO DE SODIO ANHIDRO',
+            'ammonium thiocyanate':'TIOCIANATO DE AMONIO',
+            'potassium iodate':'YODATO DE POTASIO',
+            '2 bromobutane':'2-BROMO BUTANO',
+            'ethyl acetate':'ACETATO DE ETILO',
+            'acetone':'ACETONA',
+            'benzoic acid':'ÁCIDO BENZOICO',
+            'boric acid':'ÁCIDO BÓRICO',
+            'cinnamic acid':'ÁCIDO CINÁMICO',
+            'edta':'ÁCIDO E.D.T.A',
+            'stearic acid':'ÁCIDO ESTEÁRICO',
+            'phenol':'ÁCIDO FENICO',
+            'maleic acid':'ÁCIDO MALEICO',
+            'oxalic acid':'ÁCIDO OXÁLICO',
+            'salicylic acid':'ÁCIDO SALICÍLICO',
+            'succinic acid':'ÁCIDO SUCCÍNICO',
+            'tartaric acid':'ÁCIDO TARTÁRICO',
+            'butyl alcohol':'ALCOHOL BUTÍLICO',
+            'cetyl alcohol':'ALCOHOL CETÍLICO (escamas)',
+            'ethyl alcohol':'ALCOHOL ETÍLICO',
+            'isobutyl alcohol':'ALCOHOL ISO-BUTÍLICO',
+            'isoamyl alcohol':'ALCOHOL ISO-PENTÍLICO',
+            'isopentyl alcohol':'ALCOHOL ISO-PENTÍLICO',
+            'isopropyl alcohol':'ALCOHOL ISO-PROPÍLICO',
+            'methyl alcohol':'ALCOHOL METÍLICO (Metanol)',
+            'methanol':'ALCOHOL METÍLICO (Metanol)',
+            'octyl alcohol':'ALCOHOL ÓCTILICO',
+            'pentyl alcohol':'ALCOHOL PENTÍLICO',
+            'polyvinyl alcohol':'ALCOHOL POLIVINILICO',
+            'propyl alcohol':'ALCOHOL PROPÍLICO',
+            'alum':'ALUMBRE',
+            'aluminium granules':'ALUMINIO (granalla)', 'aluminum granules':'ALUMINIO (granalla)',
+            'aluminium powder':'Aluminio (Polvo fino)', 'aluminum powder':'Aluminio (Polvo fino)',
+            'aluminium foil':'ALUMINIO (Láminas)', 'aluminum foil':'ALUMINIO (Láminas)',
+            'sulfur crystals':'AZUFRE EN CRISTALES', 'sulphur crystals':'AZUFRE EN CRISTALES',
+            'sulfur powder':'AZUFRE EN POLVO', 'sulphur powder':'AZUFRE EN POLVO',
+            'benzene':'BENCENO',
+            'petroleum ether':'BENCINA (Éter de petróleo)',
+            'sodium benzoate':'BENZOATO DE SODIO',
+            'potassium bromide':'BROMURO DE POTASIO',
+            'calcium metal':'CALCIO METAL',
+            'charcoal powder':'CARBON VEGETAL (polvo)',
+            'calcium carbide':'CARBURO DE CALCIO',
+            'cyclohexane':'CICLOHEXANO',
+            'cyclohexanone':'CICLOHEXANONA',
+            'ammonium chloride':'CLORURO DE AMONIO',
+            'barium chloride':'CLORURO DE BARIO',
+            'cobalt chloride':'CLORURO DE COBALTO',
+            'copper chloride':'CLORURO DE COBRE',
+            'chromium chloride':'CLORURO DE CROMO',
+            'strontium chloride':'CLORURO DE ESTRONCIO',
+            'lithium chloride':'CLORURO DE LITIO',
+            'magnesium chloride hexahydrate':'CLORURO DE MAGNESIO (6-hidratado)',
+            'potassium chloride':'CLORURO DE POTASIO',
+            'stannous chloride':'CLORURO ESTAÑOSO',
+            'ferric chloride hexahydrate':'CLORURO FERRICO (6-hidratado)',
+            'ferrous chloride':'CLORURO FERROSO',
+            'nickel chloride':'CLORURO NIQUELOSO',
+            'copper foil':'COBRE EN LAMINAS',
+            'copper powder':'COBRE EN POLVO',
+            'tin powder':'ESTAÑO (polvo)',
+            'acetaldehyde':'ETANAL (Acetaldehído)',
+            'diethyl ether':'ÉTER ETÍLICO',
+            'ethyl ether':'ÉTER ETÍLICO',
+            'hexane':'EXANOS',
+            'formaldehyde':'FORMALDEHÍDO',
+            'graphite rods':'GRAFITO (barras)',
+            'graphite powder':'GRAFITO (industrial en polvo)',
+            'barium hydroxide':'HIDROXIDO DE BARIO',
+            'iron filings':'HIERRO (limadura)',
+            'brass pieces':'LATÓN EN TROZOS',
+            'lithium metal':'LITIO (metal)',
+            'magnesium ribbon':'MAGNESIO EN CINTA',
+            'magnesium powder':'MAGNESIO EN POLVO',
+            'metallic mercury':'MERCURIO METALICO (puro)',
+            'nickel powder':'NIQUEL EN POLVO',
+            'barium nitrate':'NITRATO DE BARIO',
+            'metallic sodium':'SODIO METALICO',
+            'potassium sorbate':'SORBATO DE POTASIO',
+            'zinc bars':'ZINC EN BARRAS',
+            'zinc powder':'ZINC EN POLVO',
+            'alpha amylase':'ALFA AMILASA',
+            'bacterial amylase solution':'BACTERIAL AMYLASE (Solución)',
+            'papain':'PAPAINA SOLUBLE',
+            'peptone':'PEPTONA BIOTRIPTASA',
+            'trypsin':'TRIPSINA',
+            'tryptone':'TRIPTONA',
+            'formic acid':'ÁCIDO FÓRMICO',
+            'phosphoric acid':'ÁCIDO FOSFÓRICO',
+            'lactic acid':'ÁCIDO LÁTICO',
+            'propionic acid':'ÁCIDO PROPIÓNICO',
+            'bromine water':'AGUA DE BROMO',
+            'iodine monochloride':'YODO MONOCLORURO',
+            '1 10 phenanthroline':'1,1, FENANTROLINA',
+            'immersion oil':'ACEITE DE INMERSIÓN',
+            'mineral oil':'ACEITE MINERAL',
+            'egg albumin':'ALBÚMINA DE HUEVO',
+            'synthetic camphor':'ALCANFOR SINTÉTICO',
+            'borax decahydrate':'BÓRAX POLVO DECAHIDRATADO',
+            'rennet':'CUAJO FROMASE 750',
+            'lipase':'ENZIMA P/GRASA (LIPASA)',
+            'galactosidase aspergillus oryzae':'GALACTO SIDASE SAPERGUILLUS ORYZAE',
+            'glycerin':'GLICERINA',
+            'gum arabic':'GOMA ARÁBIGA (acacia)',
+            'silicone grease':'GRASA SILICONA',
+            'invertase':'INVERTASE',
+            'calcium lactate':'LACTATO DE CALCIO',
+            'lysozyme':'LISOZIME (EGG WHITE)',
+            'naphthalene':'NAFTALINA',
+            'liquid paraffin':'PARAFINA LIQUIDA',
+            'pepsin':'PEPSINA',
+            'propylene glycol':'PROPILENGLICOL',
+            'triethanolamine':'TRIETANOLAMINA',
+            'urea':'UREA',
+            'starch':'ALMIDÓN DE PAPA'
+          };
+          return aliases[key] || String(name || '').trim();
+        },
+
         inventoryVariantsFor(name) {
-          const base = this.asciiF(this.materialBaseName({ name }).toLowerCase());
-          const physical = (this.inventory || []).filter(it => it.cat !== 'Reactivos' && this.asciiF(this.materialBaseName(it).toLowerCase()) === base);
-          const slides = (this.slideLibraryItems || []).filter(it => this.asciiF(this.materialBaseName({name:it.name}).toLowerCase()) === base).map(it => ({ ...it, isSlideCatalog: true, desc: 'Preparación microscópica · ' + it.loc, unit: 'pz' }));
+          const original = String(name || '').trim();
+          const spanish = this.materialSpanishAlias(original);
+          const candidates = [spanish !== original ? spanish : original];
+          const bases = new Set(candidates.map(n => this.asciiF(this.materialBaseName({ name:n }).toLowerCase())));
+          const physical = (this.inventory || []).filter(it => it.cat !== 'Reactivos' && bases.has(this.asciiF(this.materialBaseName(it).toLowerCase())));
+          const slides = (this.slideLibraryItems || []).filter(it => bases.has(this.asciiF(this.materialBaseName({name:it.name}).toLowerCase()))).map(it => ({ ...it, isSlideCatalog: true, desc: 'Preparación microscópica · ' + it.loc, unit: 'pz' }));
           return [...physical, ...slides].sort((a,b) => String(a.loc || '').localeCompare(String(b.loc || ''),'es'));
         },
 
@@ -7691,6 +8183,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           item.name = String(item.name || '').replace(/\s+/g, ' ');
           const exact = this.inventoryVariantsFor(item.name);
           if (item.invId && !exact.some(v => v.id === item.invId)) item.invId = '';
+          item.inventoryAlias = this.materialSpanishAlias(item.name) !== String(item.name || '').trim() ? this.materialSpanishAlias(item.name) : '';
           if (item.slideCatalogId && !this.inventoryVariantsFor(item.name).some(v => v.id === item.slideCatalogId)) item.slideCatalogId = '';
           if (Array.isArray(item.allocations)) item.allocations.forEach(a => { if (a.invId && !this.inventoryVariantsFor(item.name).some(v => v.id === a.invId)) a.invId = ''; });
           item.baseKey = this.asciiF(this.materialBaseName({name:item.name}).toLowerCase());
@@ -7714,7 +8207,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
 
         templateLinkedCount(t) { return (t?.materialsList || []).filter(m => m.name && (m.invId || m.slideCatalogId)).length + (t?.reagentsList || []).filter(r => r.name && r.invId).length; },
         resolveTemplateMaterialLinks(list) { return (list || []).map(m => { const x={...m}; if (!x.invId && !x.slideCatalogId && x.name) { const matches=this.inventoryVariantsFor(x.name); if (matches.length===1) this.assignMaterialVariant(x,matches[0].id); } return x; }); },
-        resolveTemplateReagentLinks(list) { return (list || []).map(r => { const x={...r}; if (!x.invId && x.name) { const key=this.norm(x.name); const matches=(this.inventory||[]).filter(v=>v.cat==='Reactivos' && (this.norm(v.name+' '+(v.desc||''))===key || this.norm(v.name)===key)); if(matches.length===1)x.invId=matches[0].id; } return x; }); },
+        resolveTemplateReagentLinks(list) { return (list || []).map(r => { const x={...r}; if (!x.invId && x.name) { const alias=this.materialSpanishAlias(x.name); const keys=new Set([this.norm(x.name),this.norm(alias)]); const matches=(this.inventory||[]).filter(v=>v.cat==='Reactivos' && (keys.has(this.norm(v.name)) || keys.has(this.norm(v.name+' '+(v.desc||''))))); if(matches.length===1)x.invId=matches[0].id; } return x; }); },
         get practiceTemplatesForSubject() { return (this.practiceTemplates || []).filter(t => t.subject === this.formData.subject); },
         get filteredPracticeTemplates() { const q=this.norm(this.practiceTemplateManagerSearch||''); return (this.practiceTemplates||[]).filter(t => (this.practiceTemplateManagerSubject==='Todas'||t.subject===this.practiceTemplateManagerSubject) && (!q||this.norm(t.name).includes(q)||this.norm(t.subject).includes(q))); },
         blankTemplateDraft() { return {id:'',name:'',subject:'Biología',grade:'',materialsList:[],reagentsList:[],freshMaterialsList:[],miscMaterialsList:[],notes:'',ppeRequirements:{bata:true,goggles:true}}; },
@@ -8026,7 +8519,11 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           const ld = label?.data || {};
           if (!this.isReagentSafetyReviewed(d)) return false;
           const norm = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
-          return norm(ld.signal) === norm(d.signal) && norm(ld.pictograms) === norm(d.pictograms) && norm(ld.hStatements) === norm(d.hStatements) && norm(ld.pStatements) === norm(d.pStatements);
+          const normPictograms = value => {
+            const list = Array.isArray(value) ? value : String(value ?? '').split(/[,;\s]+/);
+            return [...new Set(list.map(x => String(x).trim().toUpperCase()).filter(x => /^GHS0[1-9]$/.test(x)))].sort().join(',');
+          };
+          return norm(ld.signal) === norm(d.signal) && normPictograms(ld.pictograms) === normPictograms(d.pictograms) && norm(ld.hStatements) === norm(d.hStatements) && norm(ld.pStatements) === norm(d.pStatements);
         },
 
         reagentSafetyStatus(item) {
@@ -8422,7 +8919,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           if (!item || item.cat !== 'Reactivos') return;
           if (!this.canManageInventory) { Swal.fire('Acceso restringido','Solo laboratoristas y administración pueden generar etiquetas.','warning'); return; }
           const d=this.getReagentSafetyData(item);
-          const validPictograms=String(d.pictograms||'').split(',').map(x=>x.trim()).filter(x=>/^GHS0[1-9]$/.test(x));
+          const validPictograms=(Array.isArray(d.pictograms)?d.pictograms:String(d.pictograms||'').split(/[,;\s]+/)).map(x=>String(x).trim()).filter(x=>/^GHS0[1-9]$/.test(x));
           // La validación depende de la ficha FDS vigente y de que los datos
           // impresos coincidan con ella; un estado antiguo NO VALIDADA no bloquea
           // una etiqueta cuando la ficha ya fue revisada posteriormente.
@@ -8494,7 +8991,7 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
           const records=[];
           (this.inventory||[]).filter(x=>x.cat==='Reactivos'&&Array.isArray(x.safetyData?.generatedLabels)).forEach(item=>{
             item.safetyData.generatedLabels.forEach(label=>{
-              const svg=this.reagentLabelSvg(item,label.data||{},label.size||'medium');
+              const svg=this.reagentLabelSvg(item,{...(label.data||{}),labelValidated:this.isSavedLabelValidated(item,label)},label.size||'medium');
               const actualH=Number(svg.match(/height="([0-9.]+)mm"/)?.[1])||label.heightMm||60;
               const actualW=Number(svg.match(/width=\"([0-9.]+)mm\"/)?.[1])||label.widthMm||100;
               records.push({item,label,svg,widthMm:actualW,heightMm:actualH,name:label.data?.name||item.name});
