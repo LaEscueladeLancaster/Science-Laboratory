@@ -805,6 +805,7 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
               <option value="alumnos" x-text="language === 'en' ? 'Students (general access)' : 'Alumnos (acceso general)'"></option>
             </optgroup>
           </select>
+          <button type="button" @click="refreshLoginDirectory()" class="mt-2 text-sm font-bold text-brand-700 underline hover:text-brand-800">Actualizar lista de usuarios</button>
         </div>
 
         <div x-show="selectedUserKey === 'alumnos'" x-cloak class="space-y-4">
@@ -819,14 +820,15 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
           </div>
         </div>
 
-        <div x-show="selectedUserKey !== 'alumnos'">
+        <div>
           <label class="block text-sm font-bold text-slate-700 uppercase tracking-wider mb-1.5" x-text="language === 'en' ? 'Password *' : 'Contraseña *'"></label>
           <div class="relative">
-            <input :type="showPassword ? 'text' : 'password'" x-model="inputPassword" :required="selectedUserKey !== 'alumnos'" placeholder="Ingresa tu clave" class="w-full text-base font-semibold px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-brand-600 bg-slate-50 text-slate-800">
+            <input :type="showPassword ? 'text' : 'password'" x-model="inputPassword" required autocomplete="current-password" placeholder="Ingresa tu clave" class="w-full text-base font-semibold px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-brand-600 bg-slate-50 text-slate-800">
             <button type="button" @click="showPassword = !showPassword" class="absolute right-3 top-3.5 text-slate-400 hover:text-slate-600">
               <i class="ph text-xl" :class="showPassword ? 'ph-eye-slash' : 'ph-eye'"></i>
             </button>
           </div>
+          <p x-show="selectedUserKey === 'alumnos'" class="text-xs text-slate-500 mt-1">Utiliza la contraseña general vigente para alumnos.</p>
         </div>
 
         <p x-show="authError" class="text-sm font-bold text-brand-600 flex items-center gap-1.5" x-cloak>
@@ -2536,9 +2538,9 @@ main.max-w-screen-2xl > div[x-show][style*="display:none"] { display:none !impor
                     <div class="flex flex-wrap items-center justify-between gap-2 text-xs"><span class="text-slate-500" x-text="materialFamilyOfName(item.name) + (item.perTeam && formData.groupFormat === 'Equipos' ? ' · Total estimado: ' + ((Number(item.quantity)||0) * teamsOf(formData)) : '')"></span><span x-show="item.invId" class="font-bold" :class="rowInfo(item, 'quantity').bad ? 'text-rose-600' : 'text-emerald-700'" x-text="rowInfo(item, 'quantity').text"></span></div>
                     <div x-show="canManageInventory" class="border-t border-dashed border-slate-200 pt-2 space-y-2">
                       <div class="flex flex-wrap items-center justify-between gap-2"><label class="text-xs font-bold text-brand-800">Distribuir entre marcas, modelos o ubicaciones:</label><button type="button" @click="addMaterialAllocation(item)" class="text-xs font-bold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg px-3 py-1.5 hover:bg-brand-100"><i class="ph ph-plus-bold"></i> Agregar variante</button></div>
-                      <template x-for="(allocation, ai) in (item.allocations || [])" :key="ai"><div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_110px_auto] gap-2 items-center"><select :value="allocation.invId || ''" @change="assignMaterialAllocation(item, ai, $event.target.value)" class="min-w-0 text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Seleccionar variante del inventario</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select><input type="number" min="0" step="any" x-model="allocation.quantity" placeholder="Cantidad" class="w-full text-xs px-2 py-2 border border-slate-300 rounded-lg"><button type="button" @click="item.allocations.splice(ai,1)" class="text-rose-600 p-1" title="Quitar variante"><i class="ph ph-trash text-lg"></i></button></div></template>
+                      <template x-for="(allocation, ai) in (item.allocations || [])" :key="ai"><div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_115px_110px_auto] gap-2 items-center"><select :value="allocation.invId || ''" @change="assignMaterialAllocation(item, ai, $event.target.value)" class="min-w-0 text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Seleccionar variante del inventario</option><template x-for="v in manualInventoryVariantsFor(item.manualLinkQuery)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + v.id + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select><select x-model="allocation.linkType" class="text-xs px-2 py-2 border rounded-lg bg-white"><option value="variante">Variante</option><option value="componente">Componente</option><option value="sustituto">Sustituto</option></select><input type="number" min="0" step="any" x-model="allocation.quantity" placeholder="Cantidad" class="w-full text-xs px-2 py-2 border border-slate-300 rounded-lg"><button type="button" @click="item.allocations.splice(ai,1)" class="text-rose-600 p-1" title="Quitar vínculo"><i class="ph ph-trash text-lg"></i></button></div></template>
                       <p x-show="item.allocations?.length" class="text-xs" :class="materialAllocationInfo(item).ok ? 'text-emerald-700' : 'text-amber-700'" x-text="materialAllocationInfo(item).text"></p>
-                      <div x-show="!item.allocations?.length" class="flex flex-wrap items-center gap-2"><span class="text-xs text-slate-500">O asigna una sola variante:</span><select :value="item.invId || item.slideCatalogId || ''" @change="assignMaterialVariant(item, $event.target.value)" class="flex-1 min-w-[220px] text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Pendiente de asignación</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select></div><p x-show="item.name && !inventoryVariantsFor(item.name).length" class="text-[11px] text-amber-700 mt-1" x-text="'Sin variante en inventario. Equivalencia: ' + materialSpanishAlias(item.name) + '. Se conserva sin vínculo y no descuenta existencias.'"></p><div class="mt-2 space-y-1"><button type="button" @click="item.manualLinkOpen=!item.manualLinkOpen" class="text-xs font-bold text-brand-700 underline" x-text="item.manualLinkOpen?'Cerrar búsqueda manual':'¿No aparece? Vincular manualmente'"></button><div x-show="item.manualLinkOpen" class="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-amber-50 p-2"><input x-model="item.manualLinkQuery" placeholder="Buscar por nombre, número o ubicación…" class="min-w-0 px-2 py-2 border rounded-lg text-xs"><select :value="item.manualSelectedId||''" @change="item.manualSelectedId=$event.target.value" class="min-w-0 px-2 py-2 border rounded-lg text-xs bg-white"><option value="">Selecciona un registro del inventario</option><template x-for="v in manualInventoryVariantsFor(item.manualLinkQuery)" :key="v.id"><option :value="v.id" x-text="v.name+' · '+v.id+' · '+(v.loc||'Sin ubicación')+' · Disp. '+v.stock"></option></template></select><button type="button" @click="assignManualMaterialVariant(item,item.manualSelectedId)" :disabled="!item.manualSelectedId" class="sm:col-span-2 rounded-lg bg-brand-700 text-white px-3 py-2 text-xs font-bold disabled:opacity-40">Confirmar vínculo manual</button><p class="sm:col-span-2 text-[10px] text-slate-600">Busca en todo el inventario, aunque el nombre no coincida con la equivalencia automática. Revisa el registro antes de confirmar.</p></div><p x-show="item.manualInventoryLink" class="text-[11px] text-emerald-700 font-semibold">Vínculo manual confirmado; se conserva el nombre original de la práctica.</p></div>
+                      <div x-show="!item.allocations?.length" class="flex flex-wrap items-center gap-2"><span class="text-xs text-slate-500">O asigna una sola variante:</span><select :value="item.invId || item.slideCatalogId || ''" @change="assignMaterialVariant(item, $event.target.value)" class="flex-1 min-w-[220px] text-xs px-2 py-2 border border-brand-200 rounded-lg bg-white"><option value="">Pendiente de asignación</option><template x-for="v in inventoryVariantsFor(item.name)" :key="v.id"><option :value="v.id" x-text="v.name + (v.desc ? ' — ' + v.desc : '') + ' · ' + (v.loc || 'Sin ubicación') + ' · Disp. ' + v.stock"></option></template></select></div><p x-show="item.name && !inventoryVariantsFor(item.name).length" class="text-[11px] text-amber-700 mt-1" x-text="'Sin variante en inventario. Equivalencia: ' + materialSpanishAlias(item.name) + '. Se conserva sin vínculo y no descuenta existencias.'"></p><div class="mt-2 space-y-1"><button type="button" @click="item.manualLinkOpen=!item.manualLinkOpen" class="text-xs font-bold text-brand-700 underline" x-text="item.manualLinkOpen?'Cerrar búsqueda manual':'¿No aparece? Vincular manualmente'"></button><div x-show="item.manualLinkOpen" class="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-amber-50 p-2"><input x-model="item.manualLinkQuery" placeholder="Buscar por nombre, número o ubicación…" class="min-w-0 px-2 py-2 border rounded-lg text-xs"><select :value="item.manualSelectedId||''" @change="item.manualSelectedId=$event.target.value" class="min-w-0 px-2 py-2 border rounded-lg text-xs bg-white"><option value="">Selecciona un registro del inventario</option><template x-for="v in manualInventoryVariantsFor(item.manualLinkQuery)" :key="v.id"><option :value="v.id" x-text="v.name+' · '+v.id+' · '+(v.loc||'Sin ubicación')+' · Disp. '+v.stock"></option></template></select><select x-model="item.manualLinkType" class="min-w-0 px-2 py-2 border rounded-lg text-xs bg-white"><option value="variante">Es una variante del material solicitado</option><option value="componente">Es un componente necesario</option><option value="sustituto">Es un sustituto equivalente</option></select><input type="number" min="0" step="any" x-model="item.manualLinkQuantity" placeholder="Cantidad de este artículo" class="min-w-0 px-2 py-2 border rounded-lg text-xs"><button type="button" @click="addManualMaterialAllocation(item,item.manualSelectedId,item.manualLinkType,item.manualLinkQuantity)" :disabled="!item.manualSelectedId || !(Number(item.manualLinkQuantity)>0)" class="sm:col-span-2 rounded-lg bg-brand-700 text-white px-3 py-2 text-xs font-bold disabled:opacity-40">Agregar vínculo a la lista</button><p class="sm:col-span-2 text-[10px] text-slate-600">Puedes agregar tantos registros como necesites. Variante: reparte la cantidad solicitada. Componente: suma una pieza necesaria del equipo. Sustituto: reemplaza el material solicitado. Verifica que sea funcionalmente equivalente antes de confirmarlo.</p></div><p x-show="item.manualInventoryLink" class="text-[11px] text-emerald-700 font-semibold">Vínculo manual confirmado; se conserva el nombre original de la práctica.</p></div>
                     </div>
                   </div>
                 </template>
@@ -3927,6 +3929,11 @@ function appData() {
           if (savedUserId) {
             const user = this.usersList.find(u => u.id === savedUserId);
             if (savedUserId === 'superadmin') { this.currentUser = { id:'superadmin', name:'Administrador', title:'Administrador general', role:'superadmin' }; this.currentView='superadmin'; this.checkUpcomingBookings(); }
+            else if (String(savedUserId).startsWith('student:')) {
+              const email = localStorage.getItem('lancaster_student_email') || savedUserId.slice(8);
+              const student = this.students.find(x => String(x.email || '').trim().toLowerCase() === String(email).toLowerCase());
+              if (student) this.currentUser = { id: 'student:' + email, name: student.name || localStorage.getItem('lancaster_student_name') || 'Alumno', email, title: 'Alumno', role: 'student' };
+            }
             else if (user) {
               this.currentUser = user.role === 'student' ? { ...user, name: localStorage.getItem('lancaster_student_name') || 'Alumno', email: localStorage.getItem('lancaster_student_email') || '' } : user;
               if ((this.currentUser.role === 'admin' || this.currentUser.role === 'superadmin')) this.currentView = 'dashboard';
@@ -3956,6 +3963,17 @@ function appData() {
           });
         },
 
+        async refreshLoginDirectory() {
+          const keepSelection = this.selectedUserKey;
+          const ok = await this.loadUsersFromCloud();
+          if (ok) {
+            this.selectedUserKey = keepSelection;
+            this.authError = false;
+            await Swal.fire({ icon: 'success', title: 'Lista actualizada', text: 'Se volvió a consultar el directorio de usuarios en la nube.' });
+          }
+          return ok;
+        },
+
         async login() {
           if (this.selectedUserKey === 'guest') {
             const guestPasswordValid = await this.hashPass(this.inputPassword) === '51c1ffec15d35ec91aea26c7c34a193098d5814468c1dc70fff5acf1ec89f905';
@@ -3967,8 +3985,63 @@ function appData() {
             localStorage.setItem('lancaster_user_id', 'guest');
             return;
           }
-          const user = this.usersList.find(u => u.id === this.selectedUserKey);
-          if ((user || this.selectedUserKey === 'superadmin') && Date.now() - (this._lastCloudSyncAt || 0) > 5 * 60 * 1000) await this.fetchFromCloud(true);
+          // El acceso general de alumnos utiliza la contraseña compartida del usuario
+          // "alumnos", además del correo institucional. El nombre solo se solicita en el primer ingreso.
+          if (this.selectedUserKey === 'alumnos') {
+            const studentAccessUser = this.usersList.find(u => u.id === 'alumnos');
+            if (!studentAccessUser || !(await this.checkPass(studentAccessUser, this.inputPassword))) {
+              this.authError = true;
+              return;
+            }
+            const email = String(this.studentEmail || '').trim().toLowerCase();
+            if (!this.isInstEmail(email)) {
+              await Swal.fire('Correo institucional', 'Escribe un correo institucional válido que termine en ' + STUDENT_DOMAIN + '.', 'warning');
+              return;
+            }
+            if (!(await this.loadUsersFromCloud())) return;
+            let student = this.students.find(x => String(x.email || '').trim().toLowerCase() === email);
+            if (!student) {
+              const name = String(this.studentName || '').trim();
+              if (!name) {
+                await Swal.fire('Primer ingreso', 'Este correo aún no está registrado. Escribe tu nombre completo para crear el registro.', 'info');
+                return;
+              }
+              const previousStudents = this.students;
+              student = { email, name, createdAt: Date.now() };
+              this.students = [...previousStudents, student];
+              if (!(await this.saveUsersToCloud())) { this.students = previousStudents; return; }
+              try {
+                const verify = await this.readCloudBin(this.bins.users);
+                const saved = Array.isArray(verify.students) && verify.students.some(x => String(x.email || '').trim().toLowerCase() === email && String(x.name || '').trim() === name);
+                if (!saved) throw new Error('El registro no aparece en la lectura de comprobación.');
+              } catch (e) {
+                console.error('No se pudo verificar el registro del alumno:', e);
+                await Swal.fire({ icon: 'error', title: 'Registro no verificado', text: 'No se pudo confirmar el alta en la nube. No repitas el registro todavía; primero revisaremos el directorio.' });
+                return;
+              }
+            }
+            localStorage.setItem('lancaster_student_name', student.name);
+            localStorage.setItem('lancaster_student_email', student.email);
+            localStorage.setItem('lancaster_user_id', 'student:' + email);
+            this.currentUser = { id: 'student:' + email, name: student.name, email: student.email, title: 'Alumno', role: 'student' };
+            this.currentView = 'dashboard';
+            this.authError = false;
+            this.inputPassword = '';
+            this.checkUpcomingBookings();
+            return;
+          }
+
+          // Recargar el directorio antes de validar para evitar listas obsoletas
+          // (por ejemplo, altas recientes de profesores como Pablo).
+          if (this.selectedUserKey !== 'superadmin' && !(await this.loadUsersFromCloud())) return;
+          let user = this.usersList.find(u => u.id === this.selectedUserKey);
+          if ((user || this.selectedUserKey === 'superadmin') && Date.now() - (this._lastCloudSyncAt || 0) > 5 * 60 * 1000) {
+            await this.fetchFromCloud(true);
+            if (this.selectedUserKey !== 'superadmin') {
+              if (!(await this.loadUsersFromCloud())) return;
+              user = this.usersList.find(u => u.id === this.selectedUserKey);
+            }
+          }
           const isSuper = this.selectedUserKey === 'superadmin' && await this.hashPass(this.inputPassword) === '463fd78d1ec77583e8394a45d9362acbc398fe0f83309183184b270013ffc4cb';
           if (isSuper || (user && await this.checkPass(user, this.inputPassword))) {
             if (isSuper) { this.currentUser = { id:'superadmin', name:'Administrador', title:'Administrador general', role:'superadmin' }; this.currentView='superadmin'; localStorage.setItem('lancaster_user_id','superadmin'); this.authError=false; return; }
@@ -4846,9 +4919,10 @@ function appData() {
             const available = this.availFor(a.invId, this.formData.date, this.formData.startPeriod, this.formData.durationPeriods, this.editingBookingId);
             return Number(a.quantity) > available;
           });
-          const complete = rows.length > 0 && !missing && Math.abs(assigned - requestedTotal) < 0.0001;
+          const hasComponents = rows.some(a => a.linkType === 'componente');
+          const complete = rows.length > 0 && !missing && (hasComponents || Math.abs(assigned - requestedTotal) < 0.0001);
           const ok = complete && !shortStock;
-          let text = 'Asignado: ' + assigned + ' de ' + requestedTotal + ' total' + (item.perTeam ? ' (' + requestedPerTeam + ' por equipo × ' + multiplier + ' equipos)' : '');
+          let text = hasComponents ? ('Componentes vinculados: ' + rows.length + ' · unidades asignadas: ' + assigned) : ('Asignado: ' + assigned + ' de ' + requestedTotal + ' total' + (item.perTeam ? ' (' + requestedPerTeam + ' por equipo × ' + multiplier + ' equipos)' : ''));
           if (shortStock) text += ' · ⚠ una o más variantes no tienen existencias suficientes';
           else if (ok) text += ' · distribución completa';
           else text += ' · ajusta cantidades y variantes para completar la solicitud';
@@ -7858,8 +7932,20 @@ esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').rep
         assignManualMaterialVariant(item, id) {
           this.assignMaterialVariant(item, id);
           item.manualInventoryLink = !!id;
+          item.manualLinkType = item.manualLinkType || 'variante';
           item.manualLinkOpen = false;
           item.manualLinkQuery = '';
+        },
+
+        addManualMaterialAllocation(item, id, linkType, quantity) {
+          if (!id || !(Number(quantity) > 0)) return;
+          const record = this.inventory.find(x => x.id === id) || this.slideLibraryItems.find(x => x.id === id);
+          if (!record) { Swal.fire('Registro no encontrado', 'Actualiza la búsqueda y selecciona un registro vigente del inventario.', 'warning'); return; }
+          if (!Array.isArray(item.allocations)) item.allocations = [];
+          item.allocations.push({ invId:id, quantity:Number(quantity), linkType:['componente','sustituto'].includes(linkType) ? linkType : 'variante' });
+          item.invId = ''; item.slideCatalogId = ''; item.assignedVariant = '';
+          item.manualSelectedId = ''; item.manualLinkQuantity = ''; item.manualLinkOpen = true;
+          item.manualInventoryLink = true;
         },
 
         onCanonicalMaterialInput(item) {
